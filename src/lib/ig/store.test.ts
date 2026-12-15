@@ -46,7 +46,7 @@ describe('file store shared by two instances', () => {
     const settings: Settings = {
       operatorId: 'op',
       sandbox: true,
-      panelTitle: 'Comentaai',
+      panelTitle: 'ComentaAI',
       accountName: 'Amanda',
       igUsername: 'amanda.demo',
       igUserId: 'ig-business',

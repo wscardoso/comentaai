@@ -12,13 +12,13 @@ export default async function CadastroPage({
   const query = await searchParams;
   return (
     <div className="rounded-3xl border border-[#e4dccf] bg-[#fffdf8] p-8">
-      <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e] uppercase">
-        Comentaai
+      <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e]">
+        ComentaAI
       </p>
       <h1 className="font-display mt-2 text-4xl">Criar conta</h1>
       <p className="mt-2 text-sm leading-6 text-[#5e564c]">
         Ao criar a conta, o painel abre em modo demonstração com as automações
-        de exemplo do Comentaai. Nada é publicado na Meta até você desligar a
+        de exemplo do ComentaAI. Nada é publicado na Meta até você desligar a
         demonstração e colar as credenciais.
       </p>
       <Notice erro={query.erro} />

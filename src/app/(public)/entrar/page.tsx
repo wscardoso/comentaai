@@ -12,10 +12,10 @@ export default async function EntrarPage({
   const query = await searchParams;
   return (
     <div className="rounded-3xl border border-[#e4dccf] bg-[#fffdf8] p-8">
-      <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e] uppercase">
-        Comentaai
+      <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e]">
+        ComentaAI
       </p>
-      <h1 className="font-display mt-2 text-4xl">Entrar no Comentaai</h1>
+      <h1 className="font-display mt-2 text-4xl">Entrar no ComentaAI</h1>
       <p className="mt-2 text-sm leading-6 text-[#5e564c]">
         Painel de comentário para direct. A conta de operador fica neste
         servidor.

@@ -2,7 +2,7 @@
   "name": "comentaai",
   "version": "0.1.0",
   "private": true,
-  "description": "Comentaai — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.",
+  "description": "ComentaAI — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.",
   "author": "Weyner Souza Cardoso",
   "license": "UNLICENSED",
   "engines": {

@@ -1,4 +1,4 @@
-# Comentaai
+# ComentaAI
 
 Painel em português para transformar comentário do Instagram em direct e resposta pública, pela API oficial da Meta.
 
@@ -18,3 +18,5 @@ Abra [http://localhost:3000/cadastro](http://localhost:3000/cadastro), crie uma 
 Em **Configurações**, cole o App Secret e o token de acesso. Eles ficam cifrados em `data/ig`, que não entra no git. A URL do webhook é `/api/ig/webhook`. O clique rastreado passa por `/api/ig/c/{codigo}` e redireciona para o link da automação.
 
 Variáveis opcionais estão em `.env.example`.
+
+O que ainda falta para o uso real está em [BACKLOG.md](BACKLOG.md).

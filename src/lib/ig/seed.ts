@@ -13,7 +13,7 @@ export function seedOperator(
   db.settings.push({
     operatorId: operator.id,
     sandbox: true,
-    panelTitle: 'Comentaai',
+    panelTitle: 'ComentaAI',
     accountName: 'Amanda',
     igUsername: 'amanda.demo',
     igUserId: '17841400000000000',

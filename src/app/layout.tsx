@@ -16,11 +16,11 @@ const playfair = Playfair_Display({
 
 export const metadata: Metadata = {
   title: {
-    default: "Comentaai",
-    template: "%s — Comentaai",
+    default: "ComentaAI",
+    template: "%s — ComentaAI",
   },
   description:
-    "Comentaai — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.",
+    "ComentaAI — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.",
   robots: {
     index: false,
     follow: false,

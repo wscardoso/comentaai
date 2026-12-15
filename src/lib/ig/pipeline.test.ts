@@ -20,7 +20,7 @@ function settings(partial: Partial<Settings> = {}): Settings {
   return {
     operatorId: 'op',
     sandbox: true,
-    panelTitle: 'Comentaai',
+    panelTitle: 'ComentaAI',
     accountName: 'Amanda',
     igUsername: 'amanda.demo',
     igUserId: 'ig-business',
