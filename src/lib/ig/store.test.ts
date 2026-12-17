@@ -30,6 +30,7 @@ describe('file store shared by two instances', () => {
         name: 'Weyner',
         email: 'weyner@example.com',
         passwordHash: 'x',
+        role: 'admin',
         createdAt: NOW,
       });
     });
@@ -44,6 +45,7 @@ describe('file store shared by two instances', () => {
     const writer = openFileStore(dir);
 
     const settings: Settings = {
+      id: 'acc',
       operatorId: 'op',
       sandbox: true,
       panelTitle: 'ComentaAI',
@@ -64,6 +66,7 @@ describe('file store shared by two instances', () => {
     const automation: Automation = {
       id: 'auto-1',
       operatorId: 'op',
+      accountId: 'acc',
       name: 'Guia',
       keyword: 'QUERO',
       matchMode: 'contains',
@@ -75,6 +78,10 @@ describe('file store shared by two instances', () => {
       followerOnly: false,
       kind: 'post',
       accent: 'default',
+      dmFormat: 'text',
+      buttonTitle: 'Abrir link',
+      cardTitle: 'Seu material',
+      cardImageUrl: '',
       enabled: true,
       thumbnailHue: 10,
       disparos: 1,
@@ -86,6 +93,7 @@ describe('file store shared by two instances', () => {
     const event: CommentEvent = {
       id: 'event-1',
       operatorId: 'op',
+      accountId: 'acc',
       commentId: 'c-1',
       mediaId: null,
       commenterId: 'user-1',
@@ -95,6 +103,7 @@ describe('file store shared by two instances', () => {
       outcome: 'sent',
       reason: null,
       dmBody: 'https://painel.test/api/ig/c/abc',
+      dmFormat: 'text',
       publicReplyBody: 'oi',
       trackingCode: 'abc',
       messageId: 'm',
@@ -113,5 +122,19 @@ describe('file store shared by two instances', () => {
     expect(writer.read((db) => db.automations[0]?.clicks)).toBe(1);
     expect(stale.read((db) => db.settings)).toHaveLength(1);
     expect(stale.read((db) => db.clicks)).toHaveLength(1);
+  });
+
+  it('adopts the saved panel title as the installation name', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ig-store-'));
+    dirs.push(dir);
+    fs.writeFileSync(
+      path.join(dir, 'db.json'),
+      JSON.stringify({
+        version: 1,
+        settings: [{ panelTitle: 'Casa Nova' }],
+      })
+    );
+    const store = openFileStore(dir);
+    expect(store.read((db) => db.platformName)).toBe('Casa Nova');
   });
 });

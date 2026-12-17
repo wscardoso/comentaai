@@ -9,12 +9,14 @@ export function DirectShell({
   username,
   sandbox,
   hasToken,
+  isAdmin = false,
   children,
 }: {
   title: string;
   username: string;
   sandbox: boolean;
   hasToken: boolean;
+  isAdmin?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -31,7 +33,7 @@ export function DirectShell({
             {title}
           </p>
         </Link>
-        <SideNav />
+        <SideNav isAdmin={isAdmin} />
         <div className="mt-auto hidden border-t border-white/10 px-5 py-4 md:block">
           <Link href="/conta" className="block text-sm text-[#f6f1e8]">
             Conta Instagram

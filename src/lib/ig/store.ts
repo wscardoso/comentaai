@@ -1,38 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { DEFAULT_PLATFORM_NAME, migrateDatabase } from './migrate';
 import type { Database } from './types';
+
+export { DEFAULT_PLATFORM_NAME };
 
 export function emptyDatabase(): Database {
   return {
     version: 1,
+    platformName: DEFAULT_PLATFORM_NAME,
     operators: [],
     settings: [],
     automations: [],
     events: [],
     gates: [],
+    agentThreads: [],
     clicks: [],
     questions: [],
     posts: [],
     inboundMids: [],
-  };
-}
-
-function migrate(raw: Partial<Database>): Database {
-  const base = emptyDatabase();
-  return {
-    ...base,
-    ...raw,
-    version: 1,
-    operators: raw.operators ?? [],
-    settings: raw.settings ?? [],
-    automations: raw.automations ?? [],
-    events: raw.events ?? [],
-    gates: raw.gates ?? [],
-    clicks: raw.clicks ?? [],
-    questions: raw.questions ?? [],
-    posts: raw.posts ?? [],
-    inboundMids: raw.inboundMids ?? [],
+    invites: [],
+    passwordResets: [],
   };
 }
 
@@ -41,23 +30,28 @@ export class IgStore {
 
   constructor(
     private db: Database,
-    private persist: (db: Database) => void = () => {},
+    private persist: (db: Database) => void | Promise<void> = () => {},
     /**
-     * Reload from the shared file before each read or write. Next.js
-     * dev keeps a separate module copy for route handlers, so an
-     * in-memory snapshot would miss signups and could overwrite the
-     * file with that empty snapshot.
+     * Reload before each write. Next.js may keep separate module copies,
+     * and Postgres needs a fresh snapshot per transaction.
      */
-    private reload?: () => Database,
+    private reload?: () => Database | Promise<Database>,
     private lockDir?: string
   ) {}
 
-  private refresh(): void {
-    if (this.reload) this.db = this.reload();
+  private async refresh(): Promise<void> {
+    if (this.reload) this.db = await this.reload();
   }
 
   read<T>(fn: (db: Database) => T): T {
-    this.refresh();
+    if (this.reload) {
+      const next = this.reload();
+      // File store reloads synchronously. Prisma returns a Promise and
+      // keeps the last snapshot for soft reads until the next transaction.
+      if (next && typeof (next as Promise<Database>).then !== 'function') {
+        this.db = next as Database;
+      }
+    }
     return fn(this.db);
   }
 
@@ -96,15 +90,14 @@ export class IgStore {
   /**
    * Serializes mutations, including ones that await the Graph API,
    * so the same comment cannot be reserved twice in this process.
-   * The file is re-read first so another instance's write is visible.
    */
   transaction<T>(fn: (db: Database) => Promise<T> | T): Promise<T> {
     const run = this.queue.then(async () => {
       const release = await this.acquireLock();
       try {
-        this.refresh();
+        await this.refresh();
         const result = await fn(this.db);
-        this.persist(this.db);
+        await this.persist(this.db);
         return result;
       } finally {
         release();
@@ -124,9 +117,7 @@ export function openFileStore(dir: string): IgStore {
   let db = emptyDatabase();
   if (fs.existsSync(file)) {
     try {
-      db = migrate(
-        JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Database>
-      );
+      db = migrateDatabase(JSON.parse(fs.readFileSync(file, 'utf8')));
     } catch (error) {
       console.error('[comentaai] database unreadable, starting empty:', error);
       db = emptyDatabase();
@@ -135,9 +126,7 @@ export function openFileStore(dir: string): IgStore {
 
   const reload = (): Database => {
     if (!fs.existsSync(file)) return emptyDatabase();
-    return migrate(
-      JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Database>
-    );
+    return migrateDatabase(JSON.parse(fs.readFileSync(file, 'utf8')));
   };
 
   return new IgStore(
@@ -153,16 +142,22 @@ export function openFileStore(dir: string): IgStore {
   );
 }
 
-const GLOBAL_KEY = '__comentaaiStoreV1';
+const GLOBAL_KEY = '__comentaaiStoreV3';
 
 export function getStore(): IgStore {
   const bag = globalThis as typeof globalThis & {
     [GLOBAL_KEY]?: IgStore;
   };
   if (!bag[GLOBAL_KEY]) {
-    const dir =
-      process.env.IG_DATA_DIR || path.join(process.cwd(), 'data', 'ig');
-    bag[GLOBAL_KEY] = openFileStore(dir);
+    if (process.env.DATABASE_URL) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { openPrismaStore } = require('./prisma-store') as typeof import('./prisma-store');
+      bag[GLOBAL_KEY] = openPrismaStore();
+    } else {
+      const dir =
+        process.env.IG_DATA_DIR || path.join(process.cwd(), 'data', 'ig');
+      bag[GLOBAL_KEY] = openFileStore(dir);
+    }
   }
   return bag[GLOBAL_KEY];
 }

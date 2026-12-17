@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Notice } from '@/components/ig/shell';
 
 import { signup } from '../../actions';
+import { platformName } from '../../server';
 
 export default async function CadastroPage({
   searchParams,
@@ -10,15 +11,16 @@ export default async function CadastroPage({
   searchParams: Promise<{ erro?: string }>;
 }) {
   const query = await searchParams;
+  const name = platformName();
   return (
     <div className="rounded-3xl border border-[#e4dccf] bg-[#fffdf8] p-8">
       <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e]">
-        ComentaAI
+        {name}
       </p>
       <h1 className="font-display mt-2 text-4xl">Criar conta</h1>
       <p className="mt-2 text-sm leading-6 text-[#5e564c]">
         Ao criar a conta, o painel abre em modo demonstração com as automações
-        de exemplo do ComentaAI. Nada é publicado na Meta até você desligar a
+        de exemplo de {name}. Nada é publicado na Meta até você desligar a
         demonstração e colar as credenciais.
       </p>
       <Notice erro={query.erro} />

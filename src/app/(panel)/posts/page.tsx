@@ -16,10 +16,10 @@ export default async function PostsPage({
   searchParams: Promise<{ erro?: string }>;
 }) {
   const query = await searchParams;
-  const { operator, settings } = await requirePanel();
+  const { settings } = await requirePanel();
   const posts = getStore()
     .read((db) => db.posts)
-    .filter((item) => item.operatorId === operator.id)
+    .filter((item) => item.accountId === settings.id)
     .slice()
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
 
@@ -52,8 +52,17 @@ export default async function PostsPage({
               </p>
             </div>
             <p className="mt-2 text-sm whitespace-pre-wrap">{post.caption}</p>
-            <p className="mt-1 truncate text-xs text-[#6f675c]">
-              {post.imageUrl}
+            <p className="mt-1 text-xs text-[#6f675c]">
+              {post.mediaKind === 'carousel'
+                ? 'Carrossel'
+                : post.mediaKind === 'reel'
+                  ? 'Reel'
+                  : post.mediaKind === 'story'
+                    ? 'Story'
+                    : 'Imagem'}
+              {post.imageUrl || post.videoUrl
+                ? ` · ${(post.imageUrl || post.videoUrl).slice(0, 64)}`
+                : ''}
             </p>
             {post.error ? (
               <p className="mt-2 text-sm text-[#8a3b2b]">{post.error}</p>
@@ -94,11 +103,41 @@ export default async function PostsPage({
           />
         </label>
         <label className="block text-sm">
+          Formato
+          <select
+            name="mediaKind"
+            defaultValue="image"
+            className="mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-[#1c1915]"
+          >
+            <option value="image">Imagem</option>
+            <option value="carousel">Carrossel</option>
+            <option value="reel">Reel</option>
+            <option value="story">Story</option>
+          </select>
+        </label>
+        <label className="block text-sm">
           URL da imagem
           <input
             name="imageUrl"
             type="url"
-            required
+            placeholder="https://"
+            className="mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-[#1c1915]"
+          />
+        </label>
+        <label className="block text-sm">
+          Mais imagens do carrossel (uma por linha)
+          <textarea
+            name="imageUrls"
+            rows={2}
+            placeholder="https://"
+            className="mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-[#1c1915]"
+          />
+        </label>
+        <label className="block text-sm">
+          URL do vídeo (Reel ou story)
+          <input
+            name="videoUrl"
+            type="url"
             placeholder="https://"
             className="mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-[#1c1915]"
           />

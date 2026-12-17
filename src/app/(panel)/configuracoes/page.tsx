@@ -1,7 +1,7 @@
 import { Notice, PageHead } from '@/components/ig/shell';
 
 import { clearCredentials, saveSettings } from '../../actions';
-import { requestOrigin, requirePanel } from '../../server';
+import { platformName, requestOrigin, requirePanel } from '../../server';
 
 const field =
   'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915]';
@@ -12,8 +12,10 @@ export default async function ConfiguracoesPage({
   searchParams: Promise<{ erro?: string; aviso?: string }>;
 }) {
   const query = await searchParams;
-  const { settings } = await requirePanel();
+  const { operator, settings } = await requirePanel();
+  const name = platformName();
   const origin = await requestOrigin();
+  const isAdmin = operator.role === 'admin';
 
   return (
     <div>
@@ -31,15 +33,27 @@ export default async function ConfiguracoesPage({
           />
           Modo demonstração (não chama a Meta)
         </label>
-        <label className="block text-sm">
-          Nome do painel
-          <input
-            name="panelTitle"
-            required
-            defaultValue={settings.panelTitle}
-            className={field}
-          />
-        </label>
+        {isAdmin ? (
+          <>
+            <label className="block text-sm">
+              Nome da plataforma
+              <input
+                name="platformName"
+                required
+                minLength={2}
+                maxLength={80}
+                defaultValue={name}
+                className={field}
+              />
+            </label>
+            <p className="text-xs leading-5 text-[#6f675c]">
+              Este nome é da instalação. Ele aparece no login, na aba do
+              navegador e na barra do painel. Só o administrador altera.
+            </p>
+          </>
+        ) : (
+          <input type="hidden" name="platformName" value={name} />
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">
             Nome da conta

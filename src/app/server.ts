@@ -6,7 +6,11 @@ import { redirect } from 'next/navigation';
 import { createGraphClient, createSandboxClient } from '@/lib/ig/graph';
 import { decryptSecret, readSession } from '@/lib/ig/secrets';
 import { getStore } from '@/lib/ig/store';
-import type { IgMessagingClient, Operator, Settings } from '@/lib/ig/types';
+import type {
+  IgMessagingClient,
+  Operator,
+  Settings,
+} from '@/lib/ig/types';
 
 export const SESSION_COOKIE = 'ig_session';
 
@@ -20,32 +24,58 @@ export function sessionCookieOptions() {
   };
 }
 
+export function platformName(): string {
+  const name = getStore().read((db) => db.platformName)?.trim();
+  return name && name.length >= 2 ? name : 'ComentaAI';
+}
+
 export async function currentOperator(): Promise<Operator | null> {
   const jar = await cookies();
-  const operatorId = readSession(jar.get(SESSION_COOKIE)?.value);
-  if (!operatorId) return null;
+  const session = readSession(jar.get(SESSION_COOKIE)?.value);
+  if (!session) return null;
   return getStore().read(
-    (db) => db.operators.find((item) => item.id === operatorId) ?? null
+    (db) =>
+      db.operators.find((item) => item.id === session.operatorId) ?? null
   );
 }
 
 export async function requirePanel(): Promise<{
   operator: Operator;
   settings: Settings;
+  accounts: Settings[];
 }> {
-  const operator = await currentOperator();
-  if (!operator) redirect('/entrar');
-  const settings = getStore().read(
-    (db) => db.settings.find((item) => item.operatorId === operator.id) ?? null
+  const jar = await cookies();
+  const session = readSession(jar.get(SESSION_COOKIE)?.value);
+  if (!session) redirect('/entrar');
+  const operator = getStore().read(
+    (db) =>
+      db.operators.find((item) => item.id === session.operatorId) ?? null
   );
+  if (!operator) redirect('/entrar');
+  const accounts = getStore().read((db) =>
+    db.settings.filter((item) => item.operatorId === operator.id)
+  );
+  const settings =
+    accounts.find((item) => item.id === session.accountId) ?? accounts[0];
   if (!settings) redirect('/entrar');
-  return { operator, settings };
+  return { operator, settings, accounts };
+}
+
+export function requireAdmin(operator: Operator): void {
+  if (operator.role !== 'admin') {
+    redirect('/?erro=Só+o+administrador+pode+fazer+isso');
+  }
 }
 
 export async function requestOrigin(): Promise<string> {
+  const fromEnv = (process.env.APP_URL || process.env.PUBLIC_ORIGIN || '').trim();
+  if (fromEnv) return fromEnv.replace(/\/$/, '');
   const incoming = await headers();
-  const proto = incoming.get('x-forwarded-proto') ?? 'http';
-  const host = incoming.get('x-forwarded-host') ?? incoming.get('host');
+  const proto =
+    incoming.get('x-forwarded-proto')?.split(',')[0]?.trim() ?? 'http';
+  const host =
+    incoming.get('x-forwarded-host')?.split(',')[0]?.trim() ??
+    incoming.get('host');
   if (!host) return 'http://localhost:3000';
   return `${proto}://${host}`;
 }

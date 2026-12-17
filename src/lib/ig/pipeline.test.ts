@@ -4,12 +4,18 @@ import { describe, expect, it } from 'vitest';
 
 import { createGraphClient } from './graph';
 import { keywordMatches, selectAutomation } from './match';
-import { processComment, processDirectReply, recordClick } from './pipeline';
+import {
+  processComment,
+  processDirectReply,
+  publishDuePosts,
+  recordClick,
+} from './pipeline';
 import { emptyDatabase, IgStore } from './store';
 import type {
   Automation,
   IgMessagingClient,
   InboundComment,
+  OutboundMessage,
   Settings,
 } from './types';
 import { parseWebhook, verifyHubSignature } from './webhook';
@@ -18,6 +24,7 @@ const NOW = new Date('2026-12-15T15:00:00.000Z');
 
 function settings(partial: Partial<Settings> = {}): Settings {
   return {
+    id: 'acc',
     operatorId: 'op',
     sandbox: true,
     panelTitle: 'ComentaAI',
@@ -42,6 +49,7 @@ function automation(partial: Partial<Automation> = {}): Automation {
   return {
     id: 'auto-1',
     operatorId: 'op',
+    accountId: 'acc',
     name: 'Guia',
     keyword: 'QUERO',
     matchMode: 'contains',
@@ -53,6 +61,10 @@ function automation(partial: Partial<Automation> = {}): Automation {
     followerOnly: false,
     kind: 'post',
     accent: 'default',
+    dmFormat: 'text',
+    buttonTitle: 'Abrir link',
+    cardTitle: 'Seu material',
+    cardImageUrl: '',
     enabled: true,
     thumbnailHue: 20,
     disparos: 0,
@@ -86,14 +98,16 @@ function harness(
     db.settings.push(settings(extra));
     db.automations.push(...rows);
   });
+  const asText = (message: string | OutboundMessage) =>
+    typeof message === 'string' ? message : message.text || JSON.stringify(message);
   const calls = { dm: [] as string[], reply: 0, text: [] as string[] };
   const client: IgMessagingClient = {
-    async sendPrivateReply(_ig, _commentId, text) {
-      calls.dm.push(text);
+    async sendPrivateReply(_ig, _commentId, message) {
+      calls.dm.push(asText(message));
       return { messageId: `dm-${calls.dm.length}` };
     },
-    async sendTextMessage(_ig, _to, text) {
-      calls.text.push(text);
+    async sendTextMessage(_ig, _to, message) {
+      calls.text.push(asText(message));
       return { messageId: `txt-${calls.text.length}` };
     },
     async replyToComment() {
@@ -105,6 +119,15 @@ function harness(
     },
     async publishImage() {
       return { mediaId: 'media' };
+    },
+    async publishCarousel() {
+      return { mediaId: 'carousel' };
+    },
+    async publishReel() {
+      return { mediaId: 'reel' };
+    },
+    async publishStory() {
+      return { mediaId: 'story' };
     },
   };
   return { store, calls, client };
@@ -152,6 +175,7 @@ describe('comment pipeline', () => {
     const { store, calls, client } = harness();
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment(),
       source: 'comments',
       now: NOW,
@@ -173,6 +197,7 @@ describe('comment pipeline', () => {
     const { store, calls, client } = harness();
     const input = {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment(),
       source: 'comments' as const,
       now: NOW,
@@ -195,6 +220,7 @@ describe('comment pipeline', () => {
     ]);
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment({ isFollower: false }),
       source: 'comments',
       now: NOW,
@@ -215,6 +241,7 @@ describe('comment pipeline', () => {
     ]);
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment({ isFollower: null }),
       source: 'comments',
       now: NOW,
@@ -229,6 +256,7 @@ describe('comment pipeline', () => {
 
     const followUp = await processDirectReply(store, {
       operatorId: 'op',
+      accountId: 'acc',
       senderId: 'user-1',
       text: 'SEGUINDO',
       mid: 'mid-1',
@@ -241,6 +269,7 @@ describe('comment pipeline', () => {
     expect(calls.text[0]).toContain('/api/ig/c/');
     const again = await processDirectReply(store, {
       operatorId: 'op',
+      accountId: 'acc',
       senderId: 'user-1',
       text: 'SEGUINDO',
       mid: 'mid-1',
@@ -257,6 +286,7 @@ describe('comment pipeline', () => {
     const { store, calls, client } = harness([automation({ enabled: false })]);
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment(),
       source: 'comments',
       now: NOW,
@@ -273,6 +303,7 @@ describe('comment pipeline', () => {
     const { store, calls, client } = harness();
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment({
         commentedAt: '2026-12-01T15:00:00.000Z',
       }),
@@ -292,6 +323,7 @@ describe('click tracking', () => {
     const { store, client } = harness();
     const result = await processComment(store, {
       operatorId: 'op',
+      accountId: 'acc',
       comment: comment(),
       source: 'comments',
       now: NOW,
@@ -355,6 +387,93 @@ describe('webhook', () => {
       type: 'comment',
       comment: { commentId: 'comment-9', text: 'QUERO' },
     });
+  });
+});
+
+describe('publish formats', () => {
+  it('publishes image, carousel, reel and story via the client', async () => {
+    const store = new IgStore(emptyDatabase());
+    const kinds: string[] = [];
+    store.read((db) => {
+      db.settings.push(settings({ sandbox: false }));
+      const rows: {
+        id: string;
+        mediaKind: 'image' | 'carousel' | 'reel' | 'story';
+        imageUrl?: string;
+        imageUrls?: string[];
+        videoUrl?: string;
+      }[] = [
+        { id: 'p1', mediaKind: 'image', imageUrl: 'https://exemplo.com/a.jpg' },
+        {
+          id: 'p2',
+          mediaKind: 'carousel',
+          imageUrl: 'https://exemplo.com/a.jpg',
+          imageUrls: [
+            'https://exemplo.com/a.jpg',
+            'https://exemplo.com/b.jpg',
+          ],
+        },
+        { id: 'p3', mediaKind: 'reel', videoUrl: 'https://exemplo.com/v.mp4' },
+        { id: 'p4', mediaKind: 'story', imageUrl: 'https://exemplo.com/s.jpg' },
+      ];
+      for (const row of rows) {
+        db.posts.push({
+          id: row.id,
+          operatorId: 'op',
+          accountId: 'acc',
+          caption: row.id,
+          imageUrl: row.imageUrl ?? '',
+          imageUrls: row.imageUrls ?? [],
+          videoUrl: row.videoUrl ?? '',
+          mediaKind: row.mediaKind,
+          scheduledAt: '2026-12-15T14:00:00.000Z',
+          status: 'scheduled',
+          error: null,
+          publishedAt: null,
+          mediaId: null,
+        });
+      }
+    });
+    const client: IgMessagingClient = {
+      async sendPrivateReply() {
+        return { messageId: 'x' };
+      },
+      async sendTextMessage() {
+        return { messageId: 'x' };
+      },
+      async replyToComment() {
+        return { id: 'x' };
+      },
+      async followerStatus() {
+        return 'yes';
+      },
+      async publishImage() {
+        kinds.push('image');
+        return { mediaId: 'i' };
+      },
+      async publishCarousel() {
+        kinds.push('carousel');
+        return { mediaId: 'c' };
+      },
+      async publishReel() {
+        kinds.push('reel');
+        return { mediaId: 'r' };
+      },
+      async publishStory() {
+        kinds.push('story');
+        return { mediaId: 's' };
+      },
+    };
+    const result = await publishDuePosts(
+      store,
+      'op',
+      client,
+      true,
+      NOW,
+      'acc'
+    );
+    expect(result).toEqual({ published: 4, failed: 0 });
+    expect(kinds).toEqual(['image', 'carousel', 'reel', 'story']);
   });
 });
 

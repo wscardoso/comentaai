@@ -6,16 +6,35 @@ export type Accent = 'default' | 'black';
 export type CommentOutcome = 'sent' | 'gate' | 'skipped' | 'failed';
 export type PostStatus = 'scheduled' | 'published' | 'failed';
 export type FollowerStatus = 'yes' | 'no' | 'unknown';
+export type OperatorRole = 'admin' | 'member';
+export type DmFormat = 'text' | 'button' | 'quick_reply' | 'card';
+export type MediaKind = 'image' | 'carousel' | 'reel' | 'story';
+
+export type OutboundMessage = {
+  text?: string;
+  quick_replies?: {
+    content_type: 'text';
+    title: string;
+    payload: string;
+  }[];
+  attachment?: {
+    type: 'template';
+    payload: Record<string, unknown>;
+  };
+};
 
 export type Operator = {
   id: string;
   name: string;
   email: string;
   passwordHash: string;
+  role: OperatorRole;
   createdAt: string;
 };
 
 export type Settings = {
+  /** Instagram account id inside this installation. */
+  id: string;
   operatorId: string;
   sandbox: boolean;
   panelTitle: string;
@@ -38,6 +57,7 @@ export type Settings = {
 export type Automation = {
   id: string;
   operatorId: string;
+  accountId: string;
   name: string;
   keyword: string;
   matchMode: MatchMode;
@@ -49,6 +69,10 @@ export type Automation = {
   followerOnly: boolean;
   kind: AutomationKind;
   accent: Accent;
+  dmFormat: DmFormat;
+  buttonTitle: string;
+  cardTitle: string;
+  cardImageUrl: string;
   enabled: boolean;
   thumbnailHue: number;
   disparos: number;
@@ -61,6 +85,7 @@ export type Automation = {
 export type CommentEvent = {
   id: string;
   operatorId: string;
+  accountId: string;
   commentId: string;
   mediaId: string | null;
   commenterId: string;
@@ -70,6 +95,7 @@ export type CommentEvent = {
   outcome: CommentOutcome;
   reason: string | null;
   dmBody: string | null;
+  dmFormat: DmFormat | null;
   publicReplyBody: string | null;
   trackingCode: string | null;
   messageId: string | null;
@@ -80,6 +106,7 @@ export type CommentEvent = {
 export type FollowGate = {
   id: string;
   operatorId: string;
+  accountId: string;
   commenterId: string;
   commentId: string;
   automationId: string;
@@ -91,9 +118,25 @@ export type FollowGate = {
   createdAt: string;
 };
 
+export type AgentThread = {
+  id: string;
+  operatorId: string;
+  accountId: string;
+  automationId: string;
+  commenterId: string;
+  username: string;
+  questionIndex: number;
+  answers: { prompt: string; answer: string }[];
+  trackingCode: string;
+  linkSent: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Click = {
   id: string;
   operatorId: string;
+  accountId: string;
   automationId: string;
   code: string;
   createdAt: string;
@@ -102,6 +145,7 @@ export type Click = {
 export type OpeningQuestion = {
   id: string;
   operatorId: string;
+  accountId: string;
   prompt: string;
   enabled: boolean;
   position: number;
@@ -110,8 +154,14 @@ export type OpeningQuestion = {
 export type ScheduledPost = {
   id: string;
   operatorId: string;
+  accountId: string;
   caption: string;
   imageUrl: string;
+  /** Extra image URLs for carousel (imageUrl is the first). */
+  imageUrls: string[];
+  /** Video URL for reel or story video. */
+  videoUrl: string;
+  mediaKind: MediaKind;
   scheduledAt: string;
   status: PostStatus;
   error: string | null;
@@ -121,21 +171,47 @@ export type ScheduledPost = {
 
 export type InboundMid = {
   operatorId: string;
+  accountId: string;
   mid: string;
+  createdAt: string;
+};
+
+export type Invite = {
+  id: string;
+  email: string;
+  role: OperatorRole;
+  tokenHash: string;
+  invitedBy: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  createdAt: string;
+};
+
+export type PasswordReset = {
+  id: string;
+  operatorId: string;
+  tokenHash: string;
+  expiresAt: string;
+  usedAt: string | null;
   createdAt: string;
 };
 
 export type Database = {
   version: 1;
+  /** Installation name shown on login, the browser tab, the sidebar, and mail. */
+  platformName: string;
   operators: Operator[];
   settings: Settings[];
   automations: Automation[];
   events: CommentEvent[];
   gates: FollowGate[];
+  agentThreads: AgentThread[];
   clicks: Click[];
   questions: OpeningQuestion[];
   posts: ScheduledPost[];
   inboundMids: InboundMid[];
+  invites: Invite[];
+  passwordResets: PasswordReset[];
 };
 
 export type InboundComment = {
@@ -157,12 +233,12 @@ export type IgMessagingClient = {
   sendPrivateReply(
     igUserId: string,
     commentId: string,
-    text: string
+    message: string | OutboundMessage
   ): Promise<{ messageId: string }>;
   sendTextMessage(
     igUserId: string,
     recipientId: string,
-    text: string
+    message: string | OutboundMessage
   ): Promise<{ messageId: string }>;
   replyToComment(commentId: string, message: string): Promise<{ id: string }>;
   followerStatus(igsid: string): Promise<FollowerStatus>;
@@ -170,5 +246,19 @@ export type IgMessagingClient = {
     igUserId: string,
     imageUrl: string,
     caption: string
+  ): Promise<{ mediaId: string }>;
+  publishCarousel(
+    igUserId: string,
+    imageUrls: string[],
+    caption: string
+  ): Promise<{ mediaId: string }>;
+  publishReel(
+    igUserId: string,
+    videoUrl: string,
+    caption: string
+  ): Promise<{ mediaId: string }>;
+  publishStory(
+    igUserId: string,
+    input: { imageUrl?: string; videoUrl?: string }
   ): Promise<{ mediaId: string }>;
 };

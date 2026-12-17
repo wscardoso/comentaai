@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: comentaai
+      POSTGRES_PASSWORD: comentaai
+      POSTGRES_DB: comentaai
+    ports:
+      - "5432:5432"
+    volumes:
+      - comentaai-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comentaai -d comentaai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://comentaai:comentaai@db:5432/comentaai
+      IG_DATA_DIR: /app/data/ig
+      IG_DATA_KEY: ${IG_DATA_KEY:-}
+      IG_SESSION_SECRET: ${IG_SESSION_SECRET:-}
+      CRON_SECRET: ${CRON_SECRET:-}
+      CRON_SELF_POLL: ${CRON_SELF_POLL:-1}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - comentaai-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  comentaai-data:
+  comentaai-pg:

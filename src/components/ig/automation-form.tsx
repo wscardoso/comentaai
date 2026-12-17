@@ -1,14 +1,18 @@
 import type { Automation } from '@/lib/ig/types';
 
+import { PostIdField } from './post-id-field';
+
 const field =
   'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915] outline-none focus:border-[#b85c38]';
 
 export function AutomationForm({
   action,
   automation,
+  canListPosts = false,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   automation?: Automation;
+  canListPosts?: boolean;
 }) {
   return (
     <form action={action} className="max-w-2xl space-y-4">
@@ -87,9 +91,49 @@ export function AutomationForm({
         Use {'{usuario}'} e {'{nome}'} para o @ de quem comentou, {'{link}'}{' '}
         para o endereço com contagem de clique e {'{perguntas}'} para as
         perguntas de abertura ligadas. Sem {'{link}'}, o endereço entra no fim
-        da mensagem.
+        da mensagem. No tipo Agente, as perguntas saem uma a uma antes do link.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block text-sm">
+          Formato do direct
+          <select
+            name="dmFormat"
+            defaultValue={automation?.dmFormat ?? 'text'}
+            className={field}
+          >
+            <option value="text">Texto</option>
+            <option value="button">Botão com link</option>
+            <option value="quick_reply">Resposta rápida</option>
+            <option value="card">Card com imagem</option>
+          </select>
+        </label>
+        <label className="block text-sm">
+          Título do botão
+          <input
+            name="buttonTitle"
+            defaultValue={automation?.buttonTitle ?? 'Abrir link'}
+            maxLength={20}
+            className={field}
+          />
+        </label>
+        <label className="block text-sm">
+          Título do card
+          <input
+            name="cardTitle"
+            defaultValue={automation?.cardTitle ?? 'Seu material'}
+            className={field}
+          />
+        </label>
+        <label className="block text-sm">
+          Imagem do card
+          <input
+            name="cardImageUrl"
+            type="url"
+            defaultValue={automation?.cardImageUrl ?? ''}
+            placeholder="https://"
+            className={field}
+          />
+        </label>
         <label className="block text-sm">
           Alcance
           <select
@@ -101,15 +145,10 @@ export function AutomationForm({
             <option value="one_post">Um post</option>
           </select>
         </label>
-        <label className="block text-sm">
-          Id da publicação
-          <input
-            name="postId"
-            defaultValue={automation?.postId ?? ''}
-            placeholder="obrigatório em Um post"
-            className={field}
-          />
-        </label>
+        <PostIdField
+          defaultValue={automation?.postId ?? ''}
+          canList={canListPosts}
+        />
         <label className="block text-sm">
           Tipo
           <select

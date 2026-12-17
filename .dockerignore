@@ -1,0 +1,8 @@
+node_modules
+.next
+data
+.git
+coverage
+*.md
+.env*
+!package-lock.json

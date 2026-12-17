@@ -5,7 +5,7 @@ import { Notice, PageHead } from '@/components/ig/shell';
 import { getStore } from '@/lib/ig/store';
 
 import { updateAutomation } from '../../../../actions';
-import { requirePanel } from '../../../../server';
+import { accessTokenOf, requirePanel } from '../../../../server';
 
 export default async function EditarAutomacaoPage({
   params,
@@ -16,19 +16,26 @@ export default async function EditarAutomacaoPage({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const { operator } = await requirePanel();
+  const { settings } = await requirePanel();
   const automation = getStore().read(
     (db) =>
       db.automations.find(
-        (item) => item.id === id && item.operatorId === operator.id
+        (item) => item.id === id && item.accountId === settings.id
       ) ?? null
   );
   if (!automation) notFound();
+  const canListPosts = Boolean(
+    !settings.sandbox && accessTokenOf(settings) && settings.igUserId
+  );
   return (
     <div>
       <PageHead title="Editar automação" text={automation.name} />
       <Notice erro={query.erro} />
-      <AutomationForm action={updateAutomation} automation={automation} />
+      <AutomationForm
+        action={updateAutomation}
+        automation={automation}
+        canListPosts={canListPosts}
+      />
     </div>
   );
 }

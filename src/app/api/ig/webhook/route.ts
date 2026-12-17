@@ -77,6 +77,7 @@ export async function POST(request: NextRequest) {
     if (item.type === 'comment') {
       const result = await processComment(store, {
         operatorId: settings.operatorId,
+        accountId: settings.id,
         comment: item.comment,
         source: item.source,
         now: new Date(),
@@ -88,6 +89,7 @@ export async function POST(request: NextRequest) {
     } else {
       await processDirectReply(store, {
         operatorId: settings.operatorId,
+        accountId: settings.id,
         senderId: item.senderId,
         text: item.text,
         mid: item.mid,

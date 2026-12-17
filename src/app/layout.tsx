@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 
+import { platformName } from "@/app/server";
+
 import "./globals.css";
 
 const inter = Inter({
@@ -14,18 +16,20 @@ const playfair = Playfair_Display({
   weight: ["500", "600"],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: "ComentaAI",
-    template: "%s — ComentaAI",
-  },
-  description:
-    "ComentaAI — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const name = platformName();
+  return {
+    title: {
+      default: name,
+      template: `%s — ${name}`,
+    },
+    description: `${name} — comentário do Instagram vira direct e resposta pública, pela API oficial da Meta.`,
+    robots: {
+      index: false,
+      follow: false,
+    },
+  };
+}
 
 export default function RootLayout({
   children,

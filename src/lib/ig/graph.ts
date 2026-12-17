@@ -1,4 +1,10 @@
-import type { FollowerStatus, IgMessagingClient, LoginHost } from './types';
+import { asOutboundMessage } from './dm';
+import type {
+  FollowerStatus,
+  IgMessagingClient,
+  LoginHost,
+  OutboundMessage,
+} from './types';
 
 export type GraphConfig = {
   loginHost: LoginHost;
@@ -19,13 +25,9 @@ export function graphHost(loginHost: LoginHost): string {
  * Official Instagram Graph calls only.
  *
  * Private reply: POST /{ig-id}/messages with recipient.comment_id
- * (Instagram Platform). When a Facebook Page id is configured we post
- * to /{page-id}/messages, which is the Messenger Platform form of the
- * same private reply.
- *
  * Public reply: POST /{comment-id}/replies
  * Follow check: GET /{igsid}?fields=is_user_follow_business
- * Publish: POST /{ig-id}/media then /{ig-id}/media_publish
+ * Publish: image, carousel, reel, story via Content Publishing API
  */
 export function createGraphClient(config: GraphConfig): IgMessagingClient {
   const fetchImpl = config.fetchImpl ?? fetch;
@@ -68,18 +70,22 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
     return json;
   }
 
+  function messageBody(message: string | OutboundMessage) {
+    return asOutboundMessage(message);
+  }
+
   return {
-    async sendPrivateReply(_igUserId, commentId, text) {
+    async sendPrivateReply(_igUserId, commentId, message) {
       const json = await request('POST', `${messagesNode}/messages`, {
         recipient: { comment_id: commentId },
-        message: { text },
+        message: messageBody(message),
       });
       return { messageId: String(json.message_id ?? '') };
     },
-    async sendTextMessage(_igUserId, recipientId, text) {
+    async sendTextMessage(_igUserId, recipientId, message) {
       const json = await request('POST', `${messagesNode}/messages`, {
         recipient: { id: recipientId },
-        message: { text },
+        message: messageBody(message),
       });
       return { messageId: String(json.message_id ?? '') };
     },
@@ -96,8 +102,6 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
         if (json.is_user_follow_business === false) return 'no';
         return 'unknown';
       } catch {
-        // A comment alone does not grant profile consent. Unknown is
-        // not the same as "does not follow".
         return 'unknown';
       }
     },
@@ -106,6 +110,46 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
         image_url: imageUrl,
         caption,
       });
+      const published = await request('POST', `${igUserId}/media_publish`, {
+        creation_id: created.id,
+      });
+      return { mediaId: String(published.id ?? '') };
+    },
+    async publishCarousel(igUserId, imageUrls, caption) {
+      const children: string[] = [];
+      for (const imageUrl of imageUrls) {
+        const child = await request('POST', `${igUserId}/media`, {
+          image_url: imageUrl,
+          is_carousel_item: true,
+        });
+        children.push(String(child.id));
+      }
+      const created = await request('POST', `${igUserId}/media`, {
+        media_type: 'CAROUSEL',
+        children: children.join(','),
+        caption,
+      });
+      const published = await request('POST', `${igUserId}/media_publish`, {
+        creation_id: created.id,
+      });
+      return { mediaId: String(published.id ?? '') };
+    },
+    async publishReel(igUserId, videoUrl, caption) {
+      const created = await request('POST', `${igUserId}/media`, {
+        media_type: 'REELS',
+        video_url: videoUrl,
+        caption,
+      });
+      const published = await request('POST', `${igUserId}/media_publish`, {
+        creation_id: created.id,
+      });
+      return { mediaId: String(published.id ?? '') };
+    },
+    async publishStory(igUserId, input) {
+      const body = input.videoUrl
+        ? { media_type: 'STORIES', video_url: input.videoUrl }
+        : { media_type: 'STORIES', image_url: input.imageUrl };
+      const created = await request('POST', `${igUserId}/media`, body);
       const published = await request('POST', `${igUserId}/media_publish`, {
         creation_id: created.id,
       });
@@ -130,6 +174,15 @@ export function createSandboxClient(): IgMessagingClient {
     },
     async publishImage() {
       return { mediaId: `sandbox_media_${cryptoRandom()}` };
+    },
+    async publishCarousel() {
+      return { mediaId: `sandbox_carousel_${cryptoRandom()}` };
+    },
+    async publishReel() {
+      return { mediaId: `sandbox_reel_${cryptoRandom()}` };
+    },
+    async publishStory() {
+      return { mediaId: `sandbox_story_${cryptoRandom()}` };
     },
   };
 }

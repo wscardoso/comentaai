@@ -7,10 +7,10 @@ import { getStore } from '@/lib/ig/store';
 import { requirePanel } from '../../server';
 
 export default async function AutomacoesPage() {
-  const { operator } = await requirePanel();
+  const { settings } = await requirePanel();
   const automations = getStore()
     .read((db) => db.automations)
-    .filter((item) => item.operatorId === operator.id);
+    .filter((item) => item.accountId === settings.id);
 
   return (
     <div className="space-y-4">

@@ -10,14 +10,20 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:import": "tsx scripts/import-json.ts",
+    "cron:tick": "tsx scripts/cron-tick.ts"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.1",
     "next": "16.2.6",
+    "nodemailer": "^10.6.7",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "server-only": "0.0.1"
@@ -25,11 +31,14 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/node": "^25",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "prisma": "^6.19.1",
     "tailwindcss": "^4",
+    "tsx": "^4.20.5",
     "typescript": "^5.9.3",
     "vitest": "4.1.9"
   }

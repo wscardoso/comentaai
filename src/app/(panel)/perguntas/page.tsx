@@ -10,10 +10,10 @@ export default async function PerguntasPage({
   searchParams: Promise<{ erro?: string }>;
 }) {
   const query = await searchParams;
-  const { operator } = await requirePanel();
+  const { settings } = await requirePanel();
   const questions = getStore()
     .read((db) => db.questions)
-    .filter((item) => item.operatorId === operator.id)
+    .filter((item) => item.accountId === settings.id)
     .sort((a, b) => a.position - b.position);
 
   return (

@@ -5,11 +5,11 @@ import { getStore } from '@/lib/ig/store';
 import { requirePanel } from '../../server';
 
 export default async function ResultadosPage() {
-  const { operator, settings } = await requirePanel();
+  const { settings } = await requirePanel();
   const db = getStore().read((current) => current);
-  const stats = panelStats(db, operator.id);
+  const stats = panelStats(db, settings.id);
   const automations = db.automations.filter(
-    (item) => item.operatorId === operator.id
+    (item) => item.accountId === settings.id
   );
 
   return (

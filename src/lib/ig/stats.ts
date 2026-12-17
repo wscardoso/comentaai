@@ -7,16 +7,16 @@ export type PanelStats = {
   automationsOn: number;
 };
 
-export function panelStats(db: Database, operatorId: string): PanelStats {
+export function panelStats(db: Database, accountId: string): PanelStats {
   const automations = db.automations.filter(
-    (item) => item.operatorId === operatorId
+    (item) => item.accountId === accountId
   );
-  const settings = db.settings.find((item) => item.operatorId === operatorId);
+  const settings = db.settings.find((item) => item.id === accountId);
   const people = new Set(
     db.events
       .filter(
         (event) =>
-          event.operatorId === operatorId &&
+          event.accountId === accountId &&
           (event.outcome === 'sent' || event.outcome === 'gate')
       )
       .map((event) => event.commenterId)

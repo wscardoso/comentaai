@@ -1,0 +1,46 @@
+import Link from 'next/link';
+
+import { Notice } from '@/components/ig/shell';
+
+import { requestPasswordReset } from '../../actions';
+import { platformName } from '../../server';
+
+export default async function EsqueciSenhaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ erro?: string; aviso?: string }>;
+}) {
+  const query = await searchParams;
+  const name = platformName();
+  return (
+    <div className="rounded-3xl border border-[#e4dccf] bg-[#fffdf8] p-8">
+      <p className="text-[11px] tracking-[0.2em] text-[#8a7d6e]">{name}</p>
+      <h1 className="font-display mt-2 text-4xl">Esqueci a senha</h1>
+      <p className="mt-2 text-sm leading-6 text-[#5e564c]">
+        Se o e-mail existir nesta instalação, enviamos um link para criar uma
+        nova senha.
+      </p>
+      <Notice erro={query.erro} aviso={query.aviso} />
+      <form action={requestPasswordReset} className="mt-6 space-y-3">
+        <label className="block text-sm">
+          E-mail
+          <input
+            name="email"
+            type="email"
+            required
+            autoComplete="username"
+            className="mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-[#1c1915]"
+          />
+        </label>
+        <button className="w-full rounded-full bg-[#1c1915] py-2.5 text-sm text-[#f6f1e8]">
+          Enviar link
+        </button>
+      </form>
+      <p className="mt-4 text-sm text-[#5e564c]">
+        <Link href="/entrar" className="underline">
+          Voltar ao entrar
+        </Link>
+      </p>
+    </div>
+  );
+}

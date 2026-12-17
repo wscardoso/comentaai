@@ -89,9 +89,22 @@ export function verifyPassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(current, next);
 }
 
-export function signSession(operatorId: string, now = Date.now()): string {
+export type SessionPayload = {
+  operatorId: string;
+  accountId: string | null;
+};
+
+export function signSession(
+  operatorId: string,
+  accountId: string | null = null,
+  now = Date.now()
+): string {
   const payload = Buffer.from(
-    JSON.stringify({ sub: operatorId, exp: now + 14 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({
+      sub: operatorId,
+      acc: accountId,
+      exp: now + 14 * 24 * 60 * 60 * 1000,
+    })
   ).toString('base64url');
   const sig = crypto
     .createHmac('sha256', sessionSecret())
@@ -103,7 +116,7 @@ export function signSession(operatorId: string, now = Date.now()): string {
 export function readSession(
   token: string | undefined,
   now = Date.now()
-): string | null {
+): SessionPayload | null {
   if (!token) return null;
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return null;
@@ -119,12 +132,20 @@ export function readSession(
       Buffer.from(payload, 'base64url').toString('utf8')
     ) as {
       sub?: string;
+      acc?: string | null;
       exp?: number;
     };
     if (!body.sub || typeof body.exp !== 'number' || body.exp < now)
       return null;
-    return body.sub;
+    return {
+      operatorId: body.sub,
+      accountId: typeof body.acc === 'string' ? body.acc : null,
+    };
   } catch {
     return null;
   }
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }

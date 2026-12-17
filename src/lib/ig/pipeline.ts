@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import { buildDmMessage, describeOutbound, dmFormatOf } from './dm';
 import { normalizeText, selectAutomation } from './match';
 import type { IgStore } from './store';
 import {
@@ -10,12 +11,16 @@ import {
   renderTemplate,
 } from './templates';
 import type {
+  AgentThread,
+  Automation,
   CommentEvent,
   Database,
   FollowerStatus,
   FollowGate,
   IgMessagingClient,
   InboundComment,
+  OpeningQuestion,
+  OutboundMessage,
   Settings,
 } from './types';
 
@@ -33,13 +38,24 @@ function code(): string {
   return crypto.randomBytes(9).toString('base64url');
 }
 
-function settingsOf(db: Database, operatorId: string): Settings | null {
+function settingsOf(
+  db: Database,
+  operatorId: string,
+  accountId?: string
+): Settings | null {
+  if (accountId) {
+    return (
+      db.settings.find(
+        (item) => item.id === accountId && item.operatorId === operatorId
+      ) ?? null
+    );
+  }
   return db.settings.find((item) => item.operatorId === operatorId) ?? null;
 }
 
-function questionsOf(db: Database, operatorId: string): string {
+function questionsOf(db: Database, accountId: string): string {
   return formatQuestions(
-    db.questions.filter((question) => question.operatorId === operatorId)
+    db.questions.filter((question) => question.accountId === accountId)
   );
 }
 
@@ -50,7 +66,7 @@ function gateCopy(username: string): string {
 
 function linkCopy(
   db: Database,
-  operatorId: string,
+  accountId: string,
   template: string,
   username: string,
   link: string
@@ -59,7 +75,7 @@ function linkCopy(
     nome: username ? `@${username}` : '',
     usuario: username,
     link,
-    perguntas: questionsOf(db, operatorId),
+    perguntas: questionsOf(db, accountId),
   }).trim();
   if (template.includes('{link}')) return rendered;
   return `${rendered}\n${link}`.trim();
@@ -78,6 +94,7 @@ async function resolveFollower(
 function reserve(
   db: Database,
   operatorId: string,
+  accountId: string,
   comment: InboundComment,
   now: string,
   partial: Pick<
@@ -86,6 +103,7 @@ function reserve(
     | 'reason'
     | 'automationId'
     | 'dmBody'
+    | 'dmFormat'
     | 'publicReplyBody'
     | 'trackingCode'
   >
@@ -93,6 +111,7 @@ function reserve(
   const event: CommentEvent = {
     id: id(),
     operatorId,
+    accountId,
     commentId: comment.commentId,
     mediaId: comment.mediaId,
     commenterId: comment.commenterId,
@@ -107,10 +126,47 @@ function reserve(
   return event;
 }
 
+function enabledQuestions(
+  db: Database,
+  accountId: string
+): OpeningQuestion[] {
+  return db.questions
+    .filter((item) => item.accountId === accountId && item.enabled)
+    .slice()
+    .sort((a, b) => a.position - b.position);
+}
+
+function richLinkMessage(
+  automation: Automation,
+  text: string,
+  linkUrl: string
+): OutboundMessage {
+  return buildDmMessage({
+    format: dmFormatOf(automation),
+    text,
+    linkUrl,
+    buttonTitle: automation.buttonTitle,
+    cardTitle: automation.cardTitle,
+    cardImageUrl: automation.cardImageUrl || undefined,
+  });
+}
+
+function firstAgentQuestion(
+  db: Database,
+  accountId: string,
+  username: string
+): string | null {
+  const questions = enabledQuestions(db, accountId);
+  if (!questions.length) return null;
+  const who = username ? `@${username}` : 'oi';
+  return `Oi, ${who}! ${questions[0].prompt}`;
+}
+
 export async function processComment(
   store: IgStore,
   input: {
     operatorId: string;
+    accountId: string;
     comment: InboundComment;
     source: 'comments' | 'live_comments';
     now: Date;
@@ -122,12 +178,12 @@ export async function processComment(
   return store.transaction(async (db) => {
     const existing = db.events.find(
       (event) =>
-        event.operatorId === input.operatorId &&
+        event.accountId === input.accountId &&
         event.commentId === input.comment.commentId
     );
     if (existing) return { duplicate: true, event: existing, retry: false };
 
-    const settings = settingsOf(db, input.operatorId);
+    const settings = settingsOf(db, input.operatorId, input.accountId);
     if (!settings) return { duplicate: false, event: null, retry: false };
 
     const nowIso = input.now.toISOString();
@@ -141,14 +197,22 @@ export async function processComment(
     ) {
       return {
         duplicate: false,
-        event: reserve(db, input.operatorId, input.comment, nowIso, {
-          outcome: 'skipped',
-          reason: 'proprio_comentario',
-          automationId: null,
-          dmBody: null,
-          publicReplyBody: null,
-          trackingCode: null,
-        }),
+        event: reserve(
+          db,
+          input.operatorId,
+          input.accountId,
+          input.comment,
+          nowIso,
+          {
+            outcome: 'skipped',
+            reason: 'proprio_comentario',
+            automationId: null,
+            dmBody: null,
+            dmFormat: null,
+            publicReplyBody: null,
+            trackingCode: null,
+          }
+        ),
         retry: false,
       };
     }
@@ -159,34 +223,50 @@ export async function processComment(
     ) {
       return {
         duplicate: false,
-        event: reserve(db, input.operatorId, input.comment, nowIso, {
-          outcome: 'skipped',
-          reason: 'janela_7_dias',
-          automationId: null,
-          dmBody: null,
-          publicReplyBody: null,
-          trackingCode: null,
-        }),
+        event: reserve(
+          db,
+          input.operatorId,
+          input.accountId,
+          input.comment,
+          nowIso,
+          {
+            outcome: 'skipped',
+            reason: 'janela_7_dias',
+            automationId: null,
+            dmBody: null,
+            dmFormat: null,
+            publicReplyBody: null,
+            trackingCode: null,
+          }
+        ),
         retry: false,
       };
     }
 
     const automation = selectAutomation(
-      db.automations.filter((item) => item.operatorId === input.operatorId),
+      db.automations.filter((item) => item.accountId === input.accountId),
       input.comment
     );
 
     if (!automation) {
       return {
         duplicate: false,
-        event: reserve(db, input.operatorId, input.comment, nowIso, {
-          outcome: 'skipped',
-          reason: 'sem_automacao',
-          automationId: null,
-          dmBody: null,
-          publicReplyBody: null,
-          trackingCode: null,
-        }),
+        event: reserve(
+          db,
+          input.operatorId,
+          input.accountId,
+          input.comment,
+          nowIso,
+          {
+            outcome: 'skipped',
+            reason: 'sem_automacao',
+            automationId: null,
+            dmBody: null,
+            dmFormat: null,
+            publicReplyBody: null,
+            trackingCode: null,
+          }
+        ),
         retry: false,
       };
     }
@@ -207,49 +287,77 @@ export async function processComment(
     if (automation.followerOnly && follower === 'no') {
       return {
         duplicate: false,
-        event: reserve(db, input.operatorId, input.comment, nowIso, {
-          outcome: 'skipped',
-          reason: 'nao_segue',
-          automationId: automation.id,
-          dmBody: null,
-          publicReplyBody: null,
-          trackingCode: null,
-        }),
+        event: reserve(
+          db,
+          input.operatorId,
+          input.accountId,
+          input.comment,
+          nowIso,
+          {
+            outcome: 'skipped',
+            reason: 'nao_segue',
+            automationId: automation.id,
+            dmBody: null,
+            dmFormat: null,
+            publicReplyBody: null,
+            trackingCode: null,
+          }
+        ),
         retry: false,
       };
     }
 
     const gated = automation.followerOnly && follower === 'unknown';
-    const dmBody = gated
-      ? gateCopy(username)
-      : linkCopy(
-          db,
-          input.operatorId,
-          automation.dmTemplate,
-          username,
-          trackedUrl
-        );
+    const agentQuestion =
+      !gated && automation.kind === 'agent'
+        ? firstAgentQuestion(db, input.accountId, username)
+        : null;
+    const linkText = linkCopy(
+      db,
+      input.accountId,
+      automation.dmTemplate,
+      username,
+      trackedUrl
+    );
+    const outbound: OutboundMessage = gated
+      ? { text: gateCopy(username) }
+      : agentQuestion
+        ? { text: agentQuestion }
+        : richLinkMessage(automation, linkText, trackedUrl);
+    const dmBody = describeOutbound(outbound);
     const publicBody = renderTemplate(automation.publicReplyTemplate, {
       nome: username ? `@${username}` : '',
       usuario: username,
       link: trackedUrl,
-      perguntas: questionsOf(db, input.operatorId),
+      perguntas: questionsOf(db, input.accountId),
     }).trim();
 
-    const event = reserve(db, input.operatorId, input.comment, nowIso, {
-      outcome: gated ? 'gate' : 'sent',
-      reason: gated ? 'aguardando_confirmacao' : null,
-      automationId: automation.id,
-      dmBody,
-      publicReplyBody: publicBody,
-      trackingCode: tracking,
-    });
+    const event = reserve(
+      db,
+      input.operatorId,
+      input.accountId,
+      input.comment,
+      nowIso,
+      {
+        outcome: gated ? 'gate' : 'sent',
+        reason: gated
+          ? 'aguardando_confirmacao'
+          : agentQuestion
+            ? 'aguardando_perguntas'
+            : null,
+        automationId: automation.id,
+        dmBody,
+        dmFormat: gated || agentQuestion ? 'text' : dmFormatOf(automation),
+        publicReplyBody: publicBody,
+        trackingCode: tracking,
+      }
+    );
 
     try {
       const dm = await input.client.sendPrivateReply(
         settings.igUserId,
         input.comment.commentId,
-        dmBody
+        outbound
       );
       event.messageId = dm.messageId;
       const reply = await input.client.replyToComment(
@@ -276,6 +384,7 @@ export async function processComment(
       const gate: FollowGate = {
         id: id(),
         operatorId: input.operatorId,
+        accountId: input.accountId,
         commenterId: input.comment.commenterId,
         commentId: input.comment.commentId,
         automationId: automation.id,
@@ -287,6 +396,22 @@ export async function processComment(
         createdAt: nowIso,
       };
       db.gates.push(gate);
+    } else if (agentQuestion) {
+      const thread: AgentThread = {
+        id: id(),
+        operatorId: input.operatorId,
+        accountId: input.accountId,
+        automationId: automation.id,
+        commenterId: input.comment.commenterId,
+        username,
+        questionIndex: 0,
+        answers: [],
+        trackingCode: tracking,
+        linkSent: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.agentThreads.push(thread);
     }
 
     return { duplicate: false, event, retry: false };
@@ -297,6 +422,7 @@ export async function processDirectReply(
   store: IgStore,
   input: {
     operatorId: string;
+    accountId: string;
     senderId: string;
     text: string;
     mid: string;
@@ -309,32 +435,90 @@ export async function processDirectReply(
   return store.transaction(async (db) => {
     if (
       db.inboundMids.some(
-        (item) => item.operatorId === input.operatorId && item.mid === input.mid
+        (item) => item.accountId === input.accountId && item.mid === input.mid
       )
     ) {
       return { handled: false, duplicate: true };
     }
     db.inboundMids.push({
       operatorId: input.operatorId,
+      accountId: input.accountId,
       mid: input.mid,
       createdAt: input.now.toISOString(),
     });
+
+    const settings = settingsOf(db, input.operatorId, input.accountId);
+    if (!settings) return { handled: false, duplicate: false };
+    const nowIso = input.now.toISOString();
+
+    const thread = [...db.agentThreads]
+      .reverse()
+      .find(
+        (item) =>
+          item.accountId === input.accountId &&
+          item.commenterId === input.senderId &&
+          !item.linkSent
+      );
+    if (thread) {
+      const automation = db.automations.find(
+        (item) => item.id === thread.automationId
+      );
+      if (!automation) return { handled: false, duplicate: false };
+      const questions = enabledQuestions(db, input.accountId);
+      const current = questions[thread.questionIndex];
+      if (current) {
+        thread.answers.push({
+          prompt: current.prompt,
+          answer: input.text.trim(),
+        });
+      }
+      thread.questionIndex += 1;
+      thread.updatedAt = nowIso;
+      if (thread.questionIndex < questions.length) {
+        const next = questions[thread.questionIndex];
+        await input.client.sendTextMessage(
+          settings.igUserId,
+          input.senderId,
+          next.prompt
+        );
+        automation.dmsSent += 1;
+        automation.updatedAt = nowIso;
+        return { handled: true, duplicate: false };
+      }
+      const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${thread.trackingCode}`;
+      const linkText = linkCopy(
+        db,
+        input.accountId,
+        automation.dmTemplate,
+        thread.username,
+        trackedUrl
+      );
+      const outbound = richLinkMessage(automation, linkText, trackedUrl);
+      await input.client.sendTextMessage(
+        settings.igUserId,
+        input.senderId,
+        outbound
+      );
+      thread.linkSent = true;
+      automation.dmsSent += 1;
+      automation.updatedAt = nowIso;
+      return { handled: true, duplicate: false };
+    }
 
     const gate = [...db.gates]
       .reverse()
       .find(
         (item) =>
-          item.operatorId === input.operatorId &&
+          item.accountId === input.accountId &&
           item.commenterId === input.senderId &&
           !item.resolvedAt
       );
     if (!gate) return { handled: false, duplicate: false };
 
-    const settings = settingsOf(db, input.operatorId);
     const automation = db.automations.find(
       (item) => item.id === gate.automationId
     );
-    if (!settings || !automation) return { handled: false, duplicate: false };
+    if (!automation) return { handled: false, duplicate: false };
 
     let status: FollowerStatus;
     if (input.sandbox) {
@@ -347,22 +531,48 @@ export async function processDirectReply(
       status = await input.client.followerStatus(input.senderId);
     }
 
-    const nowIso = input.now.toISOString();
     if (status === 'yes') {
-      const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${gate.trackingCode}`;
-      const body = linkCopy(
-        db,
-        input.operatorId,
-        automation.dmTemplate,
-        gate.username,
-        trackedUrl
-      );
-      await input.client.sendTextMessage(
-        settings.igUserId,
-        input.senderId,
-        body
-      );
       gate.resolvedAt = nowIso;
+      const agentStart = firstAgentQuestion(
+        db,
+        input.accountId,
+        gate.username
+      );
+      if (automation.kind === 'agent' && agentStart) {
+        await input.client.sendTextMessage(
+          settings.igUserId,
+          input.senderId,
+          agentStart
+        );
+        db.agentThreads.push({
+          id: id(),
+          operatorId: input.operatorId,
+          accountId: input.accountId,
+          automationId: automation.id,
+          commenterId: input.senderId,
+          username: gate.username,
+          questionIndex: 0,
+          answers: [],
+          trackingCode: gate.trackingCode,
+          linkSent: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      } else {
+        const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${gate.trackingCode}`;
+        const body = linkCopy(
+          db,
+          input.accountId,
+          automation.dmTemplate,
+          gate.username,
+          trackedUrl
+        );
+        await input.client.sendTextMessage(
+          settings.igUserId,
+          input.senderId,
+          richLinkMessage(automation, body, trackedUrl)
+        );
+      }
       automation.dmsSent += 1;
       automation.updatedAt = nowIso;
       return { handled: true, duplicate: false };
@@ -405,6 +615,7 @@ export async function recordClick(
     db.clicks.push({
       id: id(),
       operatorId: automation.operatorId,
+      accountId: automation.accountId,
       automationId,
       code: codeValue,
       createdAt: now.toISOString(),
@@ -418,14 +629,16 @@ export async function publishDuePosts(
   operatorId: string,
   client: IgMessagingClient,
   hasCredentials: boolean,
-  now = new Date()
+  now = new Date(),
+  accountId?: string
 ): Promise<{ published: number; failed: number }> {
   return store.transaction(async (db) => {
-    const settings = settingsOf(db, operatorId);
+    const settings = settingsOf(db, operatorId, accountId);
     if (!settings) return { published: 0, failed: 0 };
+    const scopeId = accountId ?? settings.id;
     const due = db.posts.filter(
       (post) =>
-        post.operatorId === operatorId &&
+        post.accountId === scopeId &&
         post.status === 'scheduled' &&
         new Date(post.scheduledAt).getTime() <= now.getTime()
     );
@@ -434,7 +647,7 @@ export async function publishDuePosts(
     for (const post of due) {
       const recent = db.posts.filter(
         (item) =>
-          item.operatorId === operatorId &&
+          item.accountId === scopeId &&
           item.status === 'published' &&
           item.publishedAt &&
           now.getTime() - new Date(item.publishedAt).getTime() <
@@ -454,11 +667,33 @@ export async function publishDuePosts(
       }
       try {
         if (!settings.sandbox) {
-          const result = await client.publishImage(
-            settings.igUserId,
-            post.imageUrl,
-            post.caption
-          );
+          let result: { mediaId: string };
+          if (post.mediaKind === 'carousel') {
+            const urls =
+              post.imageUrls.length > 0 ? post.imageUrls : [post.imageUrl];
+            result = await client.publishCarousel(
+              settings.igUserId,
+              urls,
+              post.caption
+            );
+          } else if (post.mediaKind === 'reel') {
+            result = await client.publishReel(
+              settings.igUserId,
+              post.videoUrl,
+              post.caption
+            );
+          } else if (post.mediaKind === 'story') {
+            result = await client.publishStory(settings.igUserId, {
+              imageUrl: post.imageUrl || undefined,
+              videoUrl: post.videoUrl || undefined,
+            });
+          } else {
+            result = await client.publishImage(
+              settings.igUserId,
+              post.imageUrl,
+              post.caption
+            );
+          }
           post.mediaId = result.mediaId;
         } else {
           post.mediaId = `sandbox_${post.id.slice(0, 8)}`;

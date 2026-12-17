@@ -1,0 +1,229 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Installation {
+  id           String @id @default("default")
+  platformName String @default("ComentaAI")
+}
+
+model Operator {
+  id           String   @id
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String
+  createdAt    DateTime
+  accounts     Account[]
+  invitesSent  Invite[] @relation("InvitedBy")
+  resets       PasswordReset[]
+}
+
+model Account {
+  id              String   @id
+  operatorId      String
+  operator        Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  sandbox         Boolean
+  panelTitle      String
+  accountName     String
+  igUsername      String
+  igUserId        String
+  pageId          String
+  graphVersion    String
+  loginHost       String
+  appId           String
+  appSecretEnc    String?
+  verifyToken     String
+  accessTokenEnc  String?
+  baselineReached Int
+  createdAt       DateTime
+  updatedAt       DateTime
+
+  automations   Automation[]
+  events        CommentEvent[]
+  gates         FollowGate[]
+  agentThreads  AgentThread[]
+  clicks        Click[]
+  questions     OpeningQuestion[]
+  posts         ScheduledPost[]
+  inboundMids   InboundMid[]
+
+  @@index([operatorId])
+  @@index([igUserId])
+}
+
+model Automation {
+  id                  String   @id
+  operatorId          String
+  accountId           String
+  account             Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name                String
+  keyword             String
+  matchMode           String
+  publicReplyTemplate String
+  dmTemplate          String
+  linkUrl             String
+  scope               String
+  postId              String?
+  followerOnly        Boolean
+  kind                String
+  accent              String
+  dmFormat            String   @default("text")
+  buttonTitle         String   @default("Abrir link")
+  cardTitle           String   @default("Seu material")
+  cardImageUrl        String   @default("")
+  enabled             Boolean
+  thumbnailHue        Int
+  disparos            Int
+  dmsSent             Int
+  clicks              Int
+  createdAt           DateTime
+  updatedAt           DateTime
+
+  @@index([accountId])
+}
+
+model CommentEvent {
+  id              String   @id
+  operatorId      String
+  accountId       String
+  account         Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  commentId       String
+  mediaId         String?
+  commenterId     String
+  username        String
+  text            String
+  automationId    String?
+  outcome         String
+  reason          String?
+  dmBody          String?
+  dmFormat        String?
+  publicReplyBody String?
+  trackingCode    String?
+  messageId       String?
+  publicReplyId   String?
+  createdAt       DateTime
+
+  @@index([accountId, commentId])
+  @@index([trackingCode])
+}
+
+model AgentThread {
+  id            String   @id
+  operatorId    String
+  accountId     String
+  account       Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  automationId  String
+  commenterId   String
+  username      String
+  questionIndex Int
+  answersJson   String
+  trackingCode  String
+  linkSent      Boolean
+  createdAt     DateTime
+  updatedAt     DateTime
+
+  @@index([accountId, commenterId])
+}
+
+model FollowGate {
+  id             String    @id
+  operatorId     String
+  accountId      String
+  account        Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  commenterId    String
+  commentId      String
+  automationId   String
+  trackingCode   String
+  destinationUrl String
+  username       String
+  nudgeSent      Boolean
+  resolvedAt     DateTime?
+  createdAt      DateTime
+
+  @@index([accountId, commenterId])
+  @@index([trackingCode])
+}
+
+model Click {
+  id           String   @id
+  operatorId   String
+  accountId    String
+  account      Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  automationId String
+  code         String
+  createdAt    DateTime
+
+  @@index([accountId])
+}
+
+model OpeningQuestion {
+  id         String  @id
+  operatorId String
+  accountId  String
+  account    Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  prompt     String
+  enabled    Boolean
+  position   Int
+
+  @@index([accountId])
+}
+
+model ScheduledPost {
+  id          String    @id
+  operatorId  String
+  accountId   String
+  account     Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  caption     String
+  imageUrl    String
+  imageUrls   String[]  @default([])
+  videoUrl    String    @default("")
+  mediaKind   String    @default("image")
+  scheduledAt DateTime
+  status      String
+  error       String?
+  publishedAt DateTime?
+  mediaId     String?
+
+  @@index([accountId, status, scheduledAt])
+}
+
+model InboundMid {
+  id         String   @id @default(cuid())
+  operatorId String
+  accountId  String
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  mid        String
+  createdAt  DateTime
+
+  @@unique([accountId, mid])
+}
+
+model Invite {
+  id         String    @id
+  email      String
+  role       String
+  tokenHash  String    @unique
+  invitedBy  String
+  inviter    Operator  @relation("InvitedBy", fields: [invitedBy], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime
+
+  @@index([email])
+}
+
+model PasswordReset {
+  id         String    @id
+  operatorId String
+  operator   Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime
+}

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 import { DirectShell } from '@/components/ig/shell';
 
-import { accessTokenOf, requirePanel } from '../server';
+import { accessTokenOf, platformName, requirePanel } from '../server';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,13 +16,14 @@ export default async function PanelLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { settings } = await requirePanel();
+  const { operator, settings } = await requirePanel();
   return (
     <DirectShell
-      title={settings.panelTitle}
+      title={platformName()}
       username={settings.igUsername || 'conta'}
       sandbox={settings.sandbox}
       hasToken={Boolean(accessTokenOf(settings))}
+      isAdmin={operator.role === 'admin'}
     >
       {children}
     </DirectShell>

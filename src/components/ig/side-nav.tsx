@@ -11,13 +11,15 @@ const LINKS = [
   { href: '/posts', label: 'Programar posts' },
   { href: '/resultados', label: 'Resultados' },
   { href: '/configuracoes', label: 'Configurações' },
+  { href: '/equipe', label: 'Equipe', adminOnly: true },
 ];
 
-export function SideNav() {
+export function SideNav({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname();
+  const links = LINKS.filter((link) => !link.adminOnly || isAdmin);
   return (
     <nav className="flex flex-wrap gap-1 px-3 pb-3 md:flex-col md:flex-nowrap md:px-3 md:pb-0">
-      {LINKS.map((link) => {
+      {links.map((link) => {
         const active =
           link.href === '/automacoes'
             ? pathname === '/automacoes' ||

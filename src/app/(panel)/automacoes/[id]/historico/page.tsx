@@ -13,6 +13,13 @@ const OUTCOME: Record<string, string> = {
   failed: 'Falhou',
 };
 
+const DM_FORMAT: Record<string, string> = {
+  text: 'texto',
+  button: 'botão',
+  quick_reply: 'resposta rápida',
+  card: 'card',
+};
+
 export default async function HistoricoPage({
   params,
   searchParams,
@@ -22,15 +29,15 @@ export default async function HistoricoPage({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const { operator, settings } = await requirePanel();
+  const { settings } = await requirePanel();
   const snapshot = getStore().read((db) => ({
     automation:
       db.automations.find(
-        (item) => item.id === id && item.operatorId === operator.id
+        (item) => item.id === id && item.accountId === settings.id
       ) ?? null,
     events: db.events
       .filter(
-        (item) => item.automationId === id && item.operatorId === operator.id
+        (item) => item.automationId === id && item.accountId === settings.id
       )
       .slice()
       .reverse(),
@@ -72,6 +79,9 @@ export default async function HistoricoPage({
               <p className="mt-1 text-sm text-[#5e564c]">
                 {OUTCOME[event.outcome] ?? event.outcome}
                 {event.reason ? ` · ${event.reason}` : ''}
+                {event.dmFormat
+                  ? ` · formato ${DM_FORMAT[event.dmFormat] ?? event.dmFormat}`
+                  : ''}
               </p>
               {event.dmBody ? (
                 <p className="mt-3 text-sm whitespace-pre-wrap">
