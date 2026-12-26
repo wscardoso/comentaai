@@ -11,6 +11,8 @@ export function emptyDatabase(): Database {
     version: 1,
     platformName: DEFAULT_PLATFORM_NAME,
     operators: [],
+    workspaces: [],
+    members: [],
     settings: [],
     automations: [],
     events: [],
@@ -22,6 +24,18 @@ export function emptyDatabase(): Database {
     inboundMids: [],
     invites: [],
     passwordResets: [],
+    contacts: [],
+    contactEvents: [],
+    launches: [],
+    launchGroups: [],
+    launchEntries: [],
+    groupPosts: [],
+    groupSends: [],
+    conversations: [],
+    messages: [],
+    notes: [],
+    whatsappNumbers: [],
+    groupMembers: [],
   };
 }
 
@@ -41,6 +55,12 @@ export class IgStore {
 
   private async refresh(): Promise<void> {
     if (this.reload) this.db = await this.reload();
+  }
+
+  async ready(): Promise<void> {
+    const run = this.queue.then(() => this.refresh());
+    this.queue = run.catch(() => undefined);
+    await run;
   }
 
   read<T>(fn: (db: Database) => T): T {
@@ -118,9 +138,10 @@ export function openFileStore(dir: string): IgStore {
   if (fs.existsSync(file)) {
     try {
       db = migrateDatabase(JSON.parse(fs.readFileSync(file, 'utf8')));
-    } catch (error) {
-      console.error('[comentaai] database unreadable, starting empty:', error);
-      db = emptyDatabase();
+    } catch {
+      throw new Error(
+        '[comentaai] Não foi possível ler o banco de dados em arquivo. O arquivo original foi preservado.'
+      );
     }
   }
 
@@ -142,7 +163,7 @@ export function openFileStore(dir: string): IgStore {
   );
 }
 
-const GLOBAL_KEY = '__comentaaiStoreV3';
+const GLOBAL_KEY = '__comentaaiStoreV9';
 
 export function getStore(): IgStore {
   const bag = globalThis as typeof globalThis & {

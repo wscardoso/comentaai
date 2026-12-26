@@ -5,15 +5,17 @@ import type { Database, Operator } from './types';
 const DEMO_POST_A = '17890000000000001';
 const DEMO_POST_B = '17890000000000002';
 
-export function seedOperator(
+export function seedWorkspaceAccount(
   db: Database,
   operator: Operator,
+  workspaceId: string,
   now: string
-): void {
+): string {
   const accountId = crypto.randomUUID();
   db.settings.push({
     id: accountId,
     operatorId: operator.id,
+    workspaceId,
     sandbox: true,
     panelTitle: db.platformName || 'ComentaAI',
     accountName: 'Amanda',
@@ -178,6 +180,42 @@ export function seedOperator(
     publishedAt: null,
     mediaId: null,
   });
+  return accountId;
+}
+
+export function seedOperator(
+  db: Database,
+  operator: Operator,
+  now: string
+): void {
+  const workspaceId =
+    db.settings.find((item) => item.operatorId === operator.id)?.workspaceId ||
+    db.members.find((item) => item.operatorId === operator.id)?.workspaceId ||
+    `ws_${operator.id}`;
+  if (!db.workspaces.some((item) => item.id === workspaceId)) {
+    db.workspaces.push({
+      id: workspaceId,
+      name: operator.name || 'Workspace',
+      status: 'active',
+      ownerId: operator.id,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  if (
+    !db.members.some(
+      (item) =>
+        item.operatorId === operator.id && item.workspaceId === workspaceId
+    )
+  ) {
+    db.members.push({
+      workspaceId,
+      operatorId: operator.id,
+      role: 'owner',
+      createdAt: now,
+    });
+  }
+  seedWorkspaceAccount(db, operator, workspaceId, now);
 }
 
 export const DEMO_MEDIA = {

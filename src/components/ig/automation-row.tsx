@@ -10,13 +10,13 @@ export function AutomationRow({ automation }: { automation: Automation }) {
   const tags = automationTags(automation);
   const initial = automation.name.slice(0, 1).toUpperCase();
   return (
-    <article className="flex flex-col gap-4 rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-4 sm:flex-row sm:items-center">
+    <article className="flex flex-col gap-4 rounded-2xl border border-[#E5E7EB] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center">
       <div
         className="grid size-14 shrink-0 place-items-center rounded-xl text-lg text-white"
         style={{
           background:
             automation.accent === 'black'
-              ? '#171410'
+              ? '#0F172A'
               : `hsl(${automation.thumbnailHue} 42% 42%)`,
         }}
         aria-hidden
@@ -31,12 +31,12 @@ export function AutomationRow({ automation }: { automation: Automation }) {
               key={tag}
               className={`rounded-full px-2 py-0.5 text-xs ${
                 tag === 'Black'
-                  ? 'bg-[#171410] text-[#f6f1e8]'
+                  ? 'bg-[#0F172A] text-[#FFFFFF]'
                   : tag === 'Só seguidores'
-                    ? 'bg-[#f3e2c4] text-[#5c4316]'
+                    ? 'bg-[#FEF3C7] text-[#B45309]'
                     : tag === 'Agente'
-                      ? 'bg-[#dce8e1] text-[#1e4634]'
-                      : 'bg-[#f3eee6] text-[#5e564c]'
+                      ? 'bg-[#ECFDF5] text-[#047857]'
+                      : 'bg-[#F4F6F8] text-[#4B5563]'
               }`}
             >
               {tag}
@@ -46,19 +46,19 @@ export function AutomationRow({ automation }: { automation: Automation }) {
       </div>
       <dl className="grid grid-cols-3 gap-3 text-center sm:w-56">
         <div>
-          <dt className="text-[11px] tracking-wide text-[#8a7d6e] uppercase">
+          <dt className="text-[11px] tracking-wide text-[#6B7280] uppercase">
             Disparos
           </dt>
           <dd className="tabular-nums">{automation.disparos}</dd>
         </div>
         <div>
-          <dt className="text-[11px] tracking-wide text-[#8a7d6e] uppercase">
+          <dt className="text-[11px] tracking-wide text-[#6B7280] uppercase">
             DMs
           </dt>
           <dd className="tabular-nums">{automation.dmsSent}</dd>
         </div>
         <div>
-          <dt className="text-[11px] tracking-wide text-[#8a7d6e] uppercase">
+          <dt className="text-[11px] tracking-wide text-[#6B7280] uppercase">
             Cliques
           </dt>
           <dd className="tabular-nums">{automation.clicks}</dd>
@@ -74,7 +74,7 @@ export function AutomationRow({ automation }: { automation: Automation }) {
           />
           <button
             className={`relative h-7 w-12 rounded-full ${
-              automation.enabled ? 'bg-[#2f6b4f]' : 'bg-[#d9d0c4]'
+              automation.enabled ? 'bg-[#047857]' : 'bg-[#D1D5DB]'
             }`}
             aria-pressed={automation.enabled}
             aria-label={

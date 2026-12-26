@@ -20,14 +20,42 @@ model Operator {
   role         String
   createdAt    DateTime
   accounts     Account[]
+  memberships  WorkspaceMember[]
+  owned        Workspace[] @relation("WorkspaceOwner")
   invitesSent  Invite[] @relation("InvitedBy")
   resets       PasswordReset[]
+}
+
+model Workspace {
+  id        String   @id
+  name      String
+  status    String
+  ownerId   String
+  owner     Operator @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt DateTime
+  updatedAt DateTime
+  members   WorkspaceMember[]
+
+  @@index([ownerId])
+}
+
+model WorkspaceMember {
+  workspaceId String
+  operatorId  String
+  role        String
+  createdAt   DateTime
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  operator    Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, operatorId])
+  @@index([operatorId])
 }
 
 model Account {
   id              String   @id
   operatorId      String
   operator        Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  workspaceId     String   @default("")
   sandbox         Boolean
   panelTitle      String
   accountName     String
@@ -43,6 +71,11 @@ model Account {
   baselineReached Int
   createdAt       DateTime
   updatedAt       DateTime
+  placeholder     Boolean  @default(false)
+  archivedAt      DateTime?
+  grantedScopes   String[] @default([])
+  webhookStatus   String?
+  webhookError    String?
 
   automations   Automation[]
   events        CommentEvent[]
@@ -54,6 +87,7 @@ model Account {
   inboundMids   InboundMid[]
 
   @@index([operatorId])
+  @@index([workspaceId])
   @@index([igUserId])
 }
 
@@ -82,6 +116,9 @@ model Automation {
   disparos            Int
   dmsSent             Int
   clicks              Int
+  destination         String   @default("instagram")
+  whatsappMessage     String   @default("")
+  launchId            String?
   createdAt           DateTime
   updatedAt           DateTime
 
@@ -205,15 +242,17 @@ model InboundMid {
 }
 
 model Invite {
-  id         String    @id
-  email      String
-  role       String
-  tokenHash  String    @unique
-  invitedBy  String
-  inviter    Operator  @relation("InvitedBy", fields: [invitedBy], references: [id], onDelete: Cascade)
-  expiresAt  DateTime
-  acceptedAt DateTime?
-  createdAt  DateTime
+  id            String    @id
+  email         String
+  role          String
+  workspaceId   String    @default("")
+  workspaceRole String    @default("agent")
+  tokenHash     String    @unique
+  invitedBy     String
+  inviter       Operator  @relation("InvitedBy", fields: [invitedBy], references: [id], onDelete: Cascade)
+  expiresAt     DateTime
+  acceptedAt    DateTime?
+  createdAt     DateTime
 
   @@index([email])
 }
@@ -226,4 +265,193 @@ model PasswordReset {
   expiresAt  DateTime
   usedAt     DateTime?
   createdAt  DateTime
+}
+
+model Contact {
+  id          String   @id
+  workspaceId String
+  accountId   String
+  igsid       String
+  username    String
+  waJid       String?
+  createdAt   DateTime
+  updatedAt   DateTime
+
+  @@unique([workspaceId, igsid])
+  @@index([workspaceId])
+}
+
+model ContactEvent {
+  id           String   @id
+  contactId    String
+  workspaceId  String
+  accountId    String
+  kind         String
+  eventId      String?
+  automationId String?
+  text         String
+  createdAt    DateTime
+
+  @@index([contactId, createdAt])
+  @@index([workspaceId])
+}
+
+model Launch {
+  id          String   @id
+  workspaceId String
+  accountId   String
+  operatorId  String
+  name        String
+  slug        String   @unique
+  capacity    Int
+  margin      Int
+  status      String
+  queueEmpty  Boolean
+  createdAt   DateTime
+  updatedAt   DateTime
+
+  @@index([workspaceId])
+}
+
+model LaunchGroup {
+  id          String   @id
+  launchId    String
+  workspaceId String
+  name        String
+  inviteUrl   String
+  capacity    Int
+  filled      Int
+  status      String
+  position    Int
+  waJid       String?
+  createdAt   DateTime
+
+  @@index([launchId])
+  @@index([workspaceId])
+}
+
+model WhatsAppNumber {
+  id          String   @id
+  workspaceId String
+  accountId   String?  @unique
+  phone       String
+  status      String
+  sessionEnc  String?
+  pairingCode String?
+  lastError   String?
+  createdAt   DateTime
+  updatedAt   DateTime
+
+  @@index([workspaceId])
+}
+
+model FacebookConnection {
+  id             String   @id
+  operatorId     String
+  workspaceId    String
+  accessTokenEnc String
+  expiresAt      DateTime
+  createdAt      DateTime
+  updatedAt      DateTime
+
+  @@unique([operatorId, workspaceId])
+}
+
+model GroupMember {
+  id          String    @id
+  groupId     String
+  workspaceId String
+  phone       String
+  waJid       String?
+  contactId   String?
+  joinedAt    DateTime
+  leftAt      DateTime?
+
+  @@index([groupId])
+  @@index([workspaceId])
+}
+
+model GroupPost {
+  id          String   @id
+  workspaceId String
+  launchId    String
+  operatorId  String
+  body        String
+  mediaKind   String
+  mediaUrl    String
+  scheduledAt DateTime
+  status      String
+  createdAt   DateTime
+  updatedAt   DateTime
+
+  @@index([workspaceId])
+  @@index([launchId])
+}
+
+model GroupSend {
+  id          String   @id
+  postId      String
+  groupId     String
+  launchId    String
+  workspaceId String
+  status      String
+  error       String?
+  createdAt   DateTime
+
+  @@index([postId])
+  @@index([workspaceId])
+}
+
+model Conversation {
+  id              String   @id
+  workspaceId     String
+  accountId       String
+  contactId       String
+  channel         String
+  status          String
+  assigneeId      String?
+  labels          String
+  lastMessageAt   DateTime
+  windowExpiresAt DateTime?
+  createdAt       DateTime
+
+  @@index([workspaceId])
+  @@index([contactId])
+}
+
+model InboxMessage {
+  id             String   @id
+  conversationId String
+  workspaceId    String
+  direction      String
+  text           String
+  mid            String?
+  operatorId     String?
+  createdAt      DateTime
+
+  @@index([conversationId, createdAt])
+}
+
+model InboxNote {
+  id             String   @id
+  conversationId String
+  workspaceId    String
+  operatorId     String
+  body           String
+  createdAt      DateTime
+
+  @@index([conversationId])
+}
+
+model LaunchEntry {
+  id          String   @id
+  launchId    String
+  groupId     String
+  workspaceId String
+  contactId   String?
+  igsid       String?
+  createdAt   DateTime
+
+  @@index([launchId])
+  @@index([workspaceId])
 }

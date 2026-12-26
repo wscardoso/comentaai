@@ -10,7 +10,16 @@ import type {
   IgMessagingClient,
   Operator,
   Settings,
+  Workspace,
 } from '@/lib/ig/types';
+import {
+  accountsVisibleTo,
+  canAccessWorkspace,
+  canManageTeam,
+  canOpenOrchestration,
+  defaultWorkspaceId,
+  workspacesVisibleTo,
+} from '@/lib/ig/workspace';
 
 export const SESSION_COOKIE = 'ig_session';
 
@@ -41,29 +50,62 @@ export async function currentOperator(): Promise<Operator | null> {
 
 export async function requirePanel(): Promise<{
   operator: Operator;
+  workspace: Workspace;
   settings: Settings;
   accounts: Settings[];
+  workspaces: Workspace[];
 }> {
   const jar = await cookies();
   const session = readSession(jar.get(SESSION_COOKIE)?.value);
   if (!session) redirect('/entrar');
-  const operator = getStore().read(
-    (db) =>
-      db.operators.find((item) => item.id === session.operatorId) ?? null
-  );
-  if (!operator) redirect('/entrar');
-  const accounts = getStore().read((db) =>
-    db.settings.filter((item) => item.operatorId === operator.id)
-  );
+  const snapshot = getStore().read((db) => {
+    const operator =
+      db.operators.find((item) => item.id === session.operatorId) ?? null;
+    if (!operator) return null;
+    const requested =
+      session.workspaceId && canAccessWorkspace(db, operator, session.workspaceId)
+        ? session.workspaceId
+        : defaultWorkspaceId(db, operator);
+    if (!requested) return { operator, workspace: null, accounts: [], workspaces: [] };
+    const workspace =
+      db.workspaces.find((item) => item.id === requested) ?? null;
+    return {
+      operator,
+      workspace,
+      accounts: accountsVisibleTo(db, operator, requested),
+      workspaces: workspacesVisibleTo(db, operator),
+    };
+  });
+  if (!snapshot?.operator) redirect('/entrar');
+  if (!snapshot.workspace) redirect('/entrar');
   const settings =
-    accounts.find((item) => item.id === session.accountId) ?? accounts[0];
+    snapshot.accounts.find((item) => item.id === session.accountId) ??
+    snapshot.accounts[0];
   if (!settings) redirect('/entrar');
-  return { operator, settings, accounts };
+  return {
+    operator: snapshot.operator,
+    workspace: snapshot.workspace,
+    settings,
+    accounts: snapshot.accounts,
+    workspaces: snapshot.workspaces,
+  };
 }
 
 export function requireAdmin(operator: Operator): void {
-  if (operator.role !== 'admin') {
+  if (!canOpenOrchestration(operator)) {
     redirect('/?erro=Só+o+administrador+pode+fazer+isso');
+  }
+}
+
+export function requireTeamManager(
+  operator: Operator,
+  workspaceId: string
+): void {
+  const allowed = getStore().read((db) =>
+    canManageTeam(db, operator, workspaceId)
+  );
+  if (!allowed) {
+    redirect('/?erro=Só+o+dono+ou+o+gestor+podem+fazer+isso');
   }
 }
 

@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 import { Notice, PageHead } from '@/components/ig/shell';
 import { getStore } from '@/lib/ig/store';
 
@@ -18,6 +20,14 @@ export default async function PerguntasPage({
 
   return (
     <div>
+      <p className="mb-4 text-sm">
+        <Link
+          href="/automacoes"
+          className="text-[#0F766E] underline-offset-2 hover:underline"
+        >
+          Voltar para Automações
+        </Link>
+      </p>
       <PageHead
         title="Perguntas de abertura"
         text="Entram na mensagem das automações do tipo Agente, no lugar de {perguntas}. Ligar ou apagar aqui muda o próximo direct, não os que já saíram."
@@ -27,10 +37,10 @@ export default async function PerguntasPage({
         {questions.map((question, index) => (
           <li
             key={question.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e4dccf] bg-[#fffdf8] px-4 py-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-3"
           >
             <p
-              className={question.enabled ? '' : 'text-[#8a7d6e] line-through'}
+              className={question.enabled ? '' : 'text-[#6B7280] line-through'}
             >
               {index + 1}. {question.prompt}
             </p>
@@ -43,7 +53,7 @@ export default async function PerguntasPage({
               </form>
               <form action={deleteQuestion}>
                 <input type="hidden" name="id" value={question.id} />
-                <button className="text-[#8a3b2b] underline-offset-2 hover:underline">
+                <button className="text-[#B91C1C] underline-offset-2 hover:underline">
                   Apagar
                 </button>
               </form>
@@ -59,9 +69,9 @@ export default async function PerguntasPage({
           name="prompt"
           required
           placeholder="Nova pergunta"
-          className="w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915]"
+          className="w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827]"
         />
-        <button className="rounded-full bg-[#1c1915] px-5 py-2 text-sm text-[#f6f1e8]">
+        <button className="rounded-full bg-[#0F766E] px-5 py-2 text-sm text-white">
           Adicionar
         </button>
       </form>

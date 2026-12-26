@@ -26,6 +26,7 @@ function settings(partial: Partial<Settings> = {}): Settings {
   return {
     id: 'acc',
     operatorId: 'op',
+    workspaceId: 'ws-op',
     sandbox: true,
     panelTitle: 'ComentaAI',
     accountName: 'Amanda',

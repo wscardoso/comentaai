@@ -1,0 +1,95 @@
+# Coolify gerencia o domínio e o HTTPS deste conjunto de serviços.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: comentaai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: comentaai
+    volumes:
+      - comentaai-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comentaai -d comentaai"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      APP_URL: ${APP_URL:-https://comentaai.digitallforcelabs.cloud}
+      DATABASE_URL: postgresql://comentaai:${POSTGRES_PASSWORD:?}@db:5432/comentaai
+      IG_DATA_DIR: /app/data/ig
+      IG_DATA_KEY: ${IG_DATA_KEY:?}
+      IG_SESSION_SECRET: ${IG_SESSION_SECRET:?}
+      CRON_SECRET: ${CRON_SECRET:?}
+      CRON_SELF_POLL: "0"
+      META_APP_ID: ${META_APP_ID}
+      META_APP_SECRET: ${META_APP_SECRET}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:?}
+      INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID}
+      INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      MAIL_FROM: ${MAIL_FROM}
+    expose:
+      - "3000"
+    volumes:
+      - comentaai-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
+  cron:
+    build:
+      context: .
+      dockerfile: deploy/cron.Dockerfile
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?}
+      CRON_BASE_URL: http://app:3000
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backup:
+    build:
+      context: .
+      dockerfile: deploy/backup-coolify.Dockerfile
+    environment:
+      PGHOST: db
+      PGUSER: comentaai
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: comentaai
+      BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+      BACKUP_RCLONE_CONFIG_BASE64: ${BACKUP_RCLONE_CONFIG_BASE64:-}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - comentaai-data:/app/data:ro
+      - comentaai-backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  comentaai-data:
+  comentaai-pg:
+  comentaai-backups:

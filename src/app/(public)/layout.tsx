@@ -17,7 +17,7 @@ export default async function PublicLayout({
   if (operator) redirect('/');
   return (
     <div
-      className="grid min-h-screen place-items-center bg-[#f3eee6] px-4 text-[#1c1915]"
+      className="grid min-h-screen place-items-center bg-[#F4F6F8] px-4 text-[#111827]"
       style={{ colorScheme: 'light' }}
     >
       <div className="w-full max-w-md">{children}</div>

@@ -1,5 +1,5 @@
 import { accessTokenOf, clientFor } from '@/app/server';
-import { cronAuthorized } from '@/lib/ig/cron';
+import { cronAuthorized, runExclusiveCron } from '@/lib/ig/cron';
 import { publishInstallation } from '@/lib/ig/schedule';
 import { getStore } from '@/lib/ig/store';
 
@@ -14,13 +14,26 @@ function run(request: Request) {
   if (!cronAuthorized(request.headers.get('authorization'), secret)) {
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   }
-  return publishInstallation(getStore(), (settings) => {
-    const token = accessTokenOf(settings);
-    return {
-      client: clientFor(settings, token),
-      hasCredentials: Boolean(token),
-    };
-  }).then((published) => Response.json({ ok: true, published }));
+  return runExclusiveCron('publish', () =>
+    publishInstallation(getStore(), (settings) => {
+      const token = accessTokenOf(settings);
+      return {
+        client: clientFor(settings, token),
+        hasCredentials: Boolean(token),
+      };
+    })
+  )
+    .then((run) =>
+      Response.json(
+        run.skipped
+          ? { ok: true, skipped: true }
+          : { ok: true, published: run.result }
+      )
+    )
+    .catch(() => {
+      console.error('[comentaai] falha ao publicar agendamentos do Instagram');
+      return Response.json({ error: 'publish_failed' }, { status: 500 });
+    });
 }
 
 export function GET(request: Request) {

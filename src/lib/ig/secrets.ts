@@ -92,17 +92,20 @@ export function verifyPassword(password: string, stored: string): boolean {
 export type SessionPayload = {
   operatorId: string;
   accountId: string | null;
+  workspaceId: string | null;
 };
 
 export function signSession(
   operatorId: string,
   accountId: string | null = null,
+  workspaceId: string | null = null,
   now = Date.now()
 ): string {
   const payload = Buffer.from(
     JSON.stringify({
       sub: operatorId,
       acc: accountId,
+      ws: workspaceId,
       exp: now + 14 * 24 * 60 * 60 * 1000,
     })
   ).toString('base64url');
@@ -133,6 +136,7 @@ export function readSession(
     ) as {
       sub?: string;
       acc?: string | null;
+      ws?: string | null;
       exp?: number;
     };
     if (!body.sub || typeof body.exp !== 'number' || body.exp < now)
@@ -140,6 +144,7 @@ export function readSession(
     return {
       operatorId: body.sub,
       accountId: typeof body.acc === 'string' ? body.acc : null,
+      workspaceId: typeof body.ws === 'string' ? body.ws : null,
     };
   } catch {
     return null;

@@ -1,19 +1,31 @@
-import type { Automation } from '@/lib/ig/types';
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+
+import type { Automation, Launch } from '@/lib/ig/types';
 
 import { PostIdField } from './post-id-field';
 
 const field =
-  'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915] outline-none focus:border-[#b85c38]';
+  'mt-1 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#0F766E]';
 
 export function AutomationForm({
   action,
   automation,
   canListPosts = false,
+  launches = [],
+  hasWhatsApp = false,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   automation?: Automation;
   canListPosts?: boolean;
+  launches?: Launch[];
+  hasWhatsApp?: boolean;
 }) {
+  const [destination, setDestination] = useState<Automation['destination']>(
+    automation?.destination ?? 'instagram'
+  );
   return (
     <form action={action} className="max-w-2xl space-y-4">
       {automation ? (
@@ -52,16 +64,70 @@ export function AutomationForm({
         </label>
       </div>
       <label className="block text-sm">
-        Link que vai no direct
-        <input
-          name="linkUrl"
-          type="url"
-          required
-          defaultValue={automation?.linkUrl}
-          placeholder="https://"
+        Destino
+        <select
+          name="destination"
+          value={destination}
+          onChange={(event) =>
+            setDestination(event.target.value as Automation['destination'])
+          }
           className={field}
-        />
+        >
+          <option value="instagram">Nutrição só no Instagram</option>
+          <option value="whatsapp">WhatsApp desta conta</option>
+          <option value="launch">Lançamento com link estável</option>
+        </select>
       </label>
+      {destination === 'launch' ? (
+        <label className="block text-sm">
+          Lançamento
+          <select
+            name="launchId"
+            defaultValue={automation?.launchId ?? ''}
+            className={field}
+          >
+            <option value="">Nenhum</option>
+            {launches.map((launch) => (
+              <option key={launch.id} value={launch.id}>
+                {launch.name} · /g/{launch.slug}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {destination === 'whatsapp' ? (
+        <div className="space-y-2">
+          <label className="block text-sm">
+            Mensagem inicial no WhatsApp (opcional)
+            <textarea
+              name="whatsappMessage"
+              rows={2}
+              maxLength={500}
+              defaultValue={automation?.whatsappMessage ?? ''}
+              placeholder="Olá! Vim pelo Instagram e gostaria de mais informações."
+              className={field}
+            />
+          </label>
+          <p className="text-xs leading-5 text-[#4B5563]">
+            O direct envia o link do WhatsApp cadastrado para esta conta. A
+            pessoa abre a conversa e decide se envia a mensagem.{' '}
+            <Link href="/numero" className="text-[#0F766E] underline">
+              {hasWhatsApp ? 'Ver WhatsApp' : 'Cadastrar WhatsApp desta conta'}
+            </Link>
+          </p>
+        </div>
+      ) : (
+        <label className="block text-sm">
+          Link que vai no direct
+          <input
+            name="linkUrl"
+            type="url"
+            defaultValue={automation?.linkUrl}
+            placeholder="https://"
+            className={field}
+          />
+        </label>
+      )}
       <label className="block text-sm">
         Resposta pública
         <textarea
@@ -87,11 +153,17 @@ export function AutomationForm({
           className={field}
         />
       </label>
-      <p className="text-xs leading-5 text-[#6f675c]">
+      <p className="text-xs leading-5 text-[#4B5563]">
         Use {'{usuario}'} e {'{nome}'} para o @ de quem comentou, {'{link}'}{' '}
         para o endereço com contagem de clique e {'{perguntas}'} para as
         perguntas de abertura ligadas. Sem {'{link}'}, o endereço entra no fim
-        da mensagem. No tipo Agente, as perguntas saem uma a uma antes do link.
+        da mensagem. No tipo Agente, as perguntas saem uma a uma antes do link.{' '}
+        <Link
+          href="/perguntas"
+          className="text-[#0F766E] underline-offset-2 hover:underline"
+        >
+          Editar perguntas de abertura
+        </Link>
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm">
@@ -190,7 +262,7 @@ export function AutomationForm({
           Ligada
         </label>
       </div>
-      <button className="rounded-full bg-[#1c1915] px-5 py-2 text-sm text-[#f6f1e8]">
+      <button className="rounded-full bg-[#0F766E] px-5 py-2 text-sm text-white">
         Salvar automação
       </button>
     </form>

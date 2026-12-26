@@ -1,0 +1,8 @@
+# Use quando o VPS já tiver um proxy nas portas 80 e 443:
+# docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.external-proxy.yml up -d --build
+services:
+  caddy:
+    profiles: ["bundled-proxy"]
+  app:
+    ports:
+      - "127.0.0.1:3000:3000"

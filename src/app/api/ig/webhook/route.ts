@@ -1,9 +1,17 @@
+import crypto from 'node:crypto';
+
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { accessTokenOf, appSecretOf, clientFor } from '@/app/server';
 import { processComment, processDirectReply } from '@/lib/ig/pipeline';
 import { getStore } from '@/lib/ig/store';
 import { parseWebhook, verifyHubSignature } from '@/lib/ig/webhook';
+
+function sameToken(expected: string, received: string): boolean {
+  const a = crypto.createHash('sha256').update(expected).digest();
+  const b = crypto.createHash('sha256').update(received).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,9 +23,14 @@ export async function GET(request: NextRequest) {
   if (mode !== 'subscribe' || !token || !challenge) {
     return new Response('forbidden', { status: 403 });
   }
-  const known = getStore().read((db) =>
-    db.settings.some((item) => item.verifyToken === token)
-  );
+  const globalToken = (process.env.META_WEBHOOK_VERIFY_TOKEN || '').trim();
+  const known = globalToken
+    ? sameToken(globalToken, token)
+    : getStore().read((db) =>
+        db.settings.some(
+          (item) => !item.archivedAt && sameToken(item.verifyToken, token)
+        )
+      );
   if (!known) return new Response('forbidden', { status: 403 });
   return new Response(challenge, {
     status: 200,
@@ -42,7 +55,7 @@ export async function POST(request: NextRequest) {
   const secretsFor = (igAccountId: string | null) => {
     const settings = store.read((db) =>
       igAccountId
-        ? db.settings.filter((item) => item.igUserId === igAccountId)
+        ? db.settings.filter((item) => !item.archivedAt && item.igUserId === igAccountId)
         : db.settings
     );
     return settings
@@ -51,7 +64,7 @@ export async function POST(request: NextRequest) {
   };
 
   const accepted = (igAccountId: string | null) => {
-    const secrets = [...secretsFor(igAccountId), envSecret].filter(Boolean);
+    const secrets = [...secretsFor(igAccountId), envSecret, process.env.INSTAGRAM_APP_SECRET || ''].filter(Boolean);
     return secrets.some((secret) => verifyHubSignature(secret, raw, signature));
   };
 
@@ -62,11 +75,12 @@ export async function POST(request: NextRequest) {
     return new Response('ok');
   }
 
+  const origin = (process.env.APP_URL || process.env.PUBLIC_ORIGIN || request.nextUrl.origin).trim().replace(/\/$/, '');
   let retry = false;
   for (const item of items) {
     const settings = store.read(
       (db) =>
-        db.settings.find((row) => row.igUserId === item.igAccountId) ?? null
+        db.settings.find((row) => !row.archivedAt && row.igUserId === item.igAccountId) ?? null
     );
     if (!settings) continue;
     if (!accepted(item.igAccountId)) {
@@ -81,7 +95,7 @@ export async function POST(request: NextRequest) {
         comment: item.comment,
         source: item.source,
         now: new Date(),
-        origin: request.nextUrl.origin,
+        origin,
         client,
         hasCredentials: Boolean(token),
       });
@@ -94,7 +108,7 @@ export async function POST(request: NextRequest) {
         text: item.text,
         mid: item.mid,
         now: new Date(),
-        origin: request.nextUrl.origin,
+        origin,
         client,
         sandbox: settings.sandbox,
       });

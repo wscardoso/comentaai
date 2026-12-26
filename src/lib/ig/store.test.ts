@@ -47,6 +47,7 @@ describe('file store shared by two instances', () => {
     const settings: Settings = {
       id: 'acc',
       operatorId: 'op',
+      workspaceId: 'ws-op',
       sandbox: true,
       panelTitle: 'ComentaAI',
       accountName: 'Amanda',

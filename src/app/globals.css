@@ -1,12 +1,62 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-playfair), ui-serif, Georgia, serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --color-bg: #f4f6f8;
+  --color-surface: #ffffff;
+  --color-ink: #111827;
+  --color-muted: #4b5563;
+  --color-line: #e5e7eb;
+  --color-sidebar: #0f172a;
+  --color-action: #0f766e;
+  --color-ok: #047857;
+  --color-alert: #b45309;
+  --color-error: #b91c1c;
 }
 
 body {
-  background: #f3eee6;
-  color: #1c1915;
+  background: #f4f6f8;
+  color: #111827;
   font-family: var(--font-sans);
+}
+
+.ui-field {
+  margin-top: 0.25rem;
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  color: #111827;
+  outline: none;
+}
+
+.ui-field:focus {
+  border-color: #0f766e;
+}
+
+.ui-card {
+  border-radius: 0.75rem;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  padding: 1.25rem;
+}
+
+.ui-btn {
+  border-radius: 0.5rem;
+  background: #0f766e;
+  padding: 0.5rem 1.25rem;
+  font-size: 0.875rem;
+  color: #ffffff;
+}
+
+.ui-btn-secondary {
+  border-radius: 0.5rem;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  padding: 0.5rem 1.25rem;
+  font-size: 0.875rem;
+  color: #111827;
 }

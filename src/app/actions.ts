@@ -8,6 +8,19 @@ import { redirect } from 'next/navigation';
 
 import { createSandboxClient, graphHost } from '@/lib/ig/graph';
 import { sendMail } from '@/lib/ig/mail';
+import {
+  addConversationNote,
+  assignConversation,
+  labelConversation,
+  receiveDirectMessage,
+  replyToConversation,
+} from '@/lib/ig/inbox';
+import { addLaunchGroup, createLaunch } from '@/lib/ig/launch';
+import { publishDueGroupPosts, scheduleGroupPost } from '@/lib/ig/nurture';
+import {
+  refreshWorkspaceOccupancy,
+} from '@/lib/wa/runtime';
+import type { GroupMediaKind } from '@/lib/ig/types';
 import { processComment, publishDuePosts } from '@/lib/ig/pipeline';
 import {
   encryptSecret,
@@ -16,11 +29,14 @@ import {
   signSession,
   verifyPassword,
 } from '@/lib/ig/secrets';
-import { seedOperator } from '@/lib/ig/seed';
 import { getStore } from '@/lib/ig/store';
+import { signupAllowed } from '@/lib/ig/production';
+import { retryFailedPosts, schedulePosts } from '@/lib/ig/posts';
 import { isHttpUrl } from '@/lib/ig/templates';
+import { numberForAccount } from '@/lib/wa/whatsapp';
 import type {
   Accent,
+  AutomationDestination,
   AutomationKind,
   AutomationScope,
   DmFormat,
@@ -28,7 +44,18 @@ import type {
   MatchMode,
   MediaKind,
   OperatorRole,
+  WorkspaceRole,
 } from '@/lib/ig/types';
+import {
+  acceptWorkspaceInvite,
+  canAccessWorkspace,
+  canConnectNumber,
+  canCreateLaunch,
+  canReplyInbox,
+  createWorkspace,
+  defaultWorkspaceId,
+  provisionOperator,
+} from '@/lib/ig/workspace';
 
 import {
   SESSION_COOKIE,
@@ -38,9 +65,18 @@ import {
   requestOrigin,
   requireAdmin,
   requirePanel,
+  requireTeamManager,
   saoPauloInputToIso,
   sessionCookieOptions,
 } from './server';
+
+function denyIf(
+  allowed: boolean,
+  path: string,
+  message: string
+): void {
+  if (!allowed) redirect(withQuery(path, 'erro', message));
+}
 
 function withQuery(path: string, key: string, value: string): string {
   return `${path}?${new URLSearchParams({ [key]: value }).toString()}`;
@@ -52,13 +88,32 @@ function clean(value: FormDataEntryValue | null, max = 500): string {
     .slice(0, max);
 }
 
-async function setSession(operatorId: string, accountId: string | null) {
+async function setSession(
+  operatorId: string,
+  accountId: string | null,
+  workspaceId: string | null = null
+) {
   const jar = await cookies();
+  const resolvedWorkspace =
+    workspaceId ||
+    getStore().read((db) => {
+      const operator = db.operators.find((item) => item.id === operatorId);
+      return operator ? defaultWorkspaceId(db, operator) : null;
+    });
   jar.set(
     SESSION_COOKIE,
-    signSession(operatorId, accountId),
+    signSession(operatorId, accountId, resolvedWorkspace),
     sessionCookieOptions()
   );
+}
+
+function workspaceRoleOf(value: string): WorkspaceRole | null {
+  return value === 'owner' ||
+    value === 'manager' ||
+    value === 'agent' ||
+    value === 'viewer'
+    ? value
+    : null;
 }
 
 export async function signup(formData: FormData) {
@@ -74,6 +129,11 @@ export async function signup(formData: FormData) {
   }
 
   const store = getStore();
+  if (!store.read((db) => signupAllowed(db.operators.length))) {
+    redirect(
+      withQuery('/cadastro', 'erro', 'O cadastro é feito somente por convite')
+    );
+  }
   const taken = store.read((db) =>
     db.operators.some((item) => item.email === email)
   );
@@ -89,15 +149,17 @@ export async function signup(formData: FormData) {
     role: (isFirst ? 'admin' : 'member') as OperatorRole,
     createdAt: now,
   };
-  await store.transaction((db) => {
+  const provisioned = await store.transaction((db) => {
+    if (!signupAllowed(db.operators.length)) return null;
     db.operators.push(operator);
-    seedOperator(db, operator, now);
+    return provisionOperator(db, operator, now);
   });
-  const accountId = store.read(
-    (db) =>
-      db.settings.find((item) => item.operatorId === operator.id)?.id ?? null
-  );
-  await setSession(operator.id, accountId);
+  if (!provisioned) {
+    redirect(
+      withQuery('/cadastro', 'erro', 'O cadastro é feito somente por convite')
+    );
+  }
+  await setSession(operator.id, provisioned.accountId, provisioned.workspaceId);
   redirect('/');
 }
 
@@ -110,11 +172,17 @@ export async function login(formData: FormData) {
   if (!operator || !verifyPassword(password, operator.passwordHash)) {
     redirect('/entrar?erro=E-mail+ou+senha+incorretos');
   }
-  const accountId = getStore().read(
-    (db) =>
-      db.settings.find((item) => item.operatorId === operator.id)?.id ?? null
-  );
-  await setSession(operator.id, accountId);
+  const session = getStore().read((db) => {
+    const workspaceId = defaultWorkspaceId(db, operator);
+    const accountId =
+      db.settings.find((item) => item.workspaceId === workspaceId && !item.archivedAt)?.id ?? null;
+    return { workspaceId, accountId };
+  });
+  await setSession(operator.id, session.accountId, session.workspaceId);
+  if (operator.role === 'admin') {
+    const count = getStore().read((db) => db.workspaces.length);
+    if (count > 1) redirect('/workspaces');
+  }
   redirect('/');
 }
 
@@ -190,31 +258,41 @@ export async function resetPassword(formData: FormData) {
 }
 
 export async function inviteMember(formData: FormData) {
-  const { operator } = await requirePanel();
-  requireAdmin(operator);
+  const { operator, workspace } = await requirePanel();
+  requireTeamManager(operator, workspace.id);
   const email = clean(formData.get('email'), 160).toLowerCase();
-  const role = clean(formData.get('role'), 20) as OperatorRole;
+  const role = workspaceRoleOf(clean(formData.get('role'), 20));
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     redirect('/equipe?erro=E-mail+inválido');
   }
-  if (role !== 'admin' && role !== 'member') {
+  if (!role || role === 'owner') {
     redirect('/equipe?erro=Papel+inválido');
   }
-  const exists = getStore().read((db) =>
-    db.operators.some((item) => item.email === email)
-  );
-  if (exists) redirect('/equipe?erro=Esse+e-mail+já+tem+acesso');
+  const already = getStore().read((db) => {
+    const existing = db.operators.find((item) => item.email === email);
+    if (!existing) return false;
+    return db.members.some(
+      (item) =>
+        item.operatorId === existing.id && item.workspaceId === workspace.id
+    );
+  });
+  if (already) redirect('/equipe?erro=Esse+e-mail+já+está+neste+workspace');
 
   const token = crypto.randomBytes(24).toString('base64url');
   const now = new Date();
   await getStore().transaction((db) => {
     db.invites = db.invites.filter(
-      (item) => item.email !== email || item.acceptedAt
+      (item) =>
+        item.email !== email ||
+        item.acceptedAt ||
+        item.workspaceId !== workspace.id
     );
     db.invites.push({
       id: crypto.randomUUID(),
       email,
-      role,
+      role: 'member',
+      workspaceId: workspace.id,
+      workspaceRole: role,
       tokenHash: hashToken(token),
       invitedBy: operator.id,
       expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
@@ -251,82 +329,118 @@ export async function acceptInvite(formData: FormData) {
         !item.acceptedAt &&
         new Date(item.expiresAt).getTime() >= now.getTime()
     );
-    if (!invite) return null;
-    if (db.operators.some((item) => item.email === invite.email)) return null;
-    const operator = {
-      id: crypto.randomUUID(),
-      name,
-      email: invite.email,
-      passwordHash: hashPassword(password),
-      role: invite.role,
-      createdAt: now.toISOString(),
-    };
-    db.operators.push(operator);
-    seedOperator(db, operator, now.toISOString());
+    if (!invite || !invite.workspaceId) return null;
+    const existing = db.operators.find((item) => item.email === invite.email);
+    let operator = existing ?? null;
+    if (operator) {
+      if (!verifyPassword(password, operator.passwordHash)) return null;
+    } else {
+      operator = {
+        id: crypto.randomUUID(),
+        name,
+        email: invite.email,
+        passwordHash: hashPassword(password),
+        role: 'member' as OperatorRole,
+        createdAt: now.toISOString(),
+      };
+    }
+    const joined = acceptWorkspaceInvite(db, {
+      operator,
+      workspaceId: invite.workspaceId,
+      role: invite.workspaceRole || 'agent',
+      now: now.toISOString(),
+    });
     invite.acceptedAt = now.toISOString();
-    return operator.id;
+    return { operatorId: operator.id, ...joined };
   });
   if (!accepted) redirect('/entrar?erro=Convite+inválido+ou+vencido');
-  const accountId = getStore().read(
-    (db) =>
-      db.settings.find((item) => item.operatorId === accepted)?.id ?? null
-  );
-  await setSession(accepted, accountId);
+  await setSession(accepted.operatorId, accepted.accountId, accepted.workspaceId);
   redirect('/');
 }
 
 export async function switchAccount(formData: FormData) {
-  const { operator, accounts } = await requirePanel();
+  const { operator, workspace, accounts } = await requirePanel();
   const accountId = clean(formData.get('accountId'), 80);
   const account = accounts.find((item) => item.id === accountId);
   if (!account) redirect('/conta?erro=Conta+não+encontrada');
-  await setSession(operator.id, account.id);
+  await setSession(operator.id, account.id, workspace.id);
   revalidatePath('/', 'layout');
   redirect('/conta?aviso=Conta+ativa+alterada');
 }
 
-export async function pickOAuthAccount(formData: FormData) {
-  const { operator, settings } = await requirePanel();
-  const pendingId = clean(formData.get('pendingId'), 80);
-  const pageId = clean(formData.get('pageId'), 80);
-  const { clearOAuthPending, readOAuthPending } = await import(
-    '@/lib/ig/oauth-pending'
-  );
-  const pending = readOAuthPending(pendingId);
-  if (
-    !pending ||
-    pending.operatorId !== operator.id ||
-    pending.accountId !== settings.id
-  ) {
-    redirect('/conta?erro=Escolha+expirada.+Conecte+de+novo');
-  }
-  const connected = pending.options.find((item) => item.pageId === pageId);
-  if (!connected) redirect('/conta?erro=Conta+não+encontrada+na+lista');
-  await getStore().transaction((db) => {
-    const row = db.settings.find(
-      (item) => item.id === settings.id && item.operatorId === operator.id
+export async function switchWorkspace(formData: FormData) {
+  const { operator } = await requirePanel();
+  const workspaceId = clean(formData.get('workspaceId'), 80);
+  const accountId = await getStore().transaction((db) => {
+    if (!canAccessWorkspace(db, operator, workspaceId)) return null;
+    return (
+      db.settings.find((item) => item.workspaceId === workspaceId && !item.archivedAt)?.id ?? null
     );
-    if (!row) return;
-    row.loginHost = pending.loginHost;
-    row.igUserId = connected.igUserId;
-    row.igUsername = connected.igUsername;
-    row.accountName = connected.accountName || row.accountName;
-    row.pageId = connected.pageId;
-    row.appId = pending.appId;
-    row.accessTokenEnc = encryptSecret(connected.accessToken);
-    row.appSecretEnc = encryptSecret(pending.appSecret);
-    row.sandbox = false;
-    row.updatedAt = new Date().toISOString();
   });
-  clearOAuthPending();
-  revalidatePath('/', 'layout');
-  redirect(
-    `/conta?aviso=${encodeURIComponent(`Conectado como @${connected.igUsername || connected.igUserId}`)}`
+  const allowed = getStore().read((db) =>
+    canAccessWorkspace(db, operator, workspaceId)
   );
+  if (!allowed) redirect('/?erro=Workspace+não+encontrado');
+  await setSession(operator.id, accountId, workspaceId);
+  revalidatePath('/', 'layout');
+  redirect('/');
+}
+
+export async function openWorkspace(formData: FormData) {
+  const { operator } = await requirePanel();
+  requireAdmin(operator);
+  const workspaceId = clean(formData.get('workspaceId'), 80);
+  const accountId = getStore().read((db) => {
+    if (!canAccessWorkspace(db, operator, workspaceId)) return undefined;
+    return (
+      db.settings.find((item) => item.workspaceId === workspaceId && !item.archivedAt)?.id ?? null
+    );
+  });
+  if (accountId === undefined) redirect('/workspaces?erro=Workspace+não+encontrado');
+  await setSession(operator.id, accountId, workspaceId);
+  revalidatePath('/', 'layout');
+  redirect('/');
+}
+
+export async function createClientWorkspace(formData: FormData) {
+  const { operator } = await requirePanel();
+  requireAdmin(operator);
+  const name = clean(formData.get('name'), 80);
+  const ownerEmail = clean(formData.get('ownerEmail'), 160).toLowerCase();
+  if (name.length < 2) redirect('/workspaces?erro=Dê+um+nome+ao+cliente');
+  const now = new Date().toISOString();
+  const created = await getStore().transaction((db) => {
+    const owner =
+      db.operators.find((item) => item.email === ownerEmail) ??
+      db.operators.find((item) => item.id === operator.id);
+    if (!owner) return null;
+    const workspace = createWorkspace(db, {
+      name,
+      ownerId: owner.id,
+      now,
+      clean: true,
+    });
+    if (owner.id !== operator.id) {
+      db.members.push({
+        workspaceId: workspace.id,
+        operatorId: operator.id,
+        role: 'manager',
+        createdAt: now,
+      });
+    }
+    return workspace.id;
+  });
+  if (!created) redirect('/workspaces?erro=Dono+não+encontrado');
+  redirect('/workspaces?aviso=Workspace+criado');
 }
 
 export async function addInstagramAccount(formData: FormData) {
-  const { operator } = await requirePanel();
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canConnectNumber(db, operator, workspace.id)),
+    '/conta',
+    'Seu papel não conecta conta'
+  );
   const accountName = clean(formData.get('accountName'), 80) || 'Nova conta';
   const igUsername = clean(formData.get('igUsername'), 40).replace(/^@/, '');
   const now = new Date().toISOString();
@@ -335,6 +449,7 @@ export async function addInstagramAccount(formData: FormData) {
     db.settings.push({
       id: accountId,
       operatorId: operator.id,
+      workspaceId: workspace.id,
       sandbox: true,
       panelTitle: db.platformName,
       accountName,
@@ -352,7 +467,7 @@ export async function addInstagramAccount(formData: FormData) {
       updatedAt: now,
     });
   });
-  await setSession(operator.id, accountId);
+  await setSession(operator.id, accountId, workspace.id);
   revalidatePath('/', 'layout');
   redirect('/configuracoes?aviso=Conta+criada.+Ajuste+as+credenciais');
 }
@@ -360,6 +475,13 @@ export async function addInstagramAccount(formData: FormData) {
 function automationInput(formData: FormData) {
   const name = clean(formData.get('name'), 80);
   const keyword = clean(formData.get('keyword'), 120);
+  const requestedDestination = clean(formData.get('destination'), 20);
+  const destination: AutomationDestination =
+    requestedDestination === 'launch' || requestedDestination === 'whatsapp'
+      ? requestedDestination
+      : 'instagram';
+  const whatsappMessage = clean(formData.get('whatsappMessage'), 500);
+  const launchId = clean(formData.get('launchId'), 80) || null;
   const linkUrl = clean(formData.get('linkUrl'), 400);
   const publicReplyTemplate = clean(formData.get('publicReplyTemplate'), 800);
   const dmTemplate = clean(formData.get('dmTemplate'), 1500);
@@ -377,8 +499,10 @@ function automationInput(formData: FormData) {
 
   if (name.length < 2) return { error: 'Dê um nome à automação' };
   if (!keyword) return { error: 'Informe a palavra-chave' };
-  if (!isHttpUrl(linkUrl))
+  if (destination === 'instagram' && !isHttpUrl(linkUrl))
     return { error: 'O link precisa começar com http ou https' };
+  if (destination === 'launch' && !launchId)
+    return { error: 'Escolha o lançamento que recebe o link estável' };
   if (!publicReplyTemplate || !dmTemplate) {
     return { error: 'Preencha a resposta pública e o direct' };
   }
@@ -411,7 +535,15 @@ function automationInput(formData: FormData) {
     value: {
       name,
       keyword,
-      linkUrl,
+      linkUrl:
+        destination === 'launch'
+          ? linkUrl || 'https://exemplo.com/lancamento'
+          : destination === 'whatsapp'
+            ? ''
+            : linkUrl,
+      whatsappMessage: destination === 'whatsapp' ? whatsappMessage : '',
+      destination,
+      launchId: destination === 'launch' ? launchId : null,
       publicReplyTemplate,
       dmTemplate,
       scope,
@@ -430,14 +562,33 @@ function automationInput(formData: FormData) {
 }
 
 export async function createAutomation(formData: FormData) {
-  const { operator, settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/automacoes',
+    'Leitura não altera automação'
+  );
   const parsed = automationInput(formData);
   if (!parsed.value) {
     redirect(withQuery('/automacoes/nova', 'erro', parsed.error ?? ''));
   }
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
-  await getStore().transaction((db) => {
+  const saved = await getStore().transaction((db) => {
+    if (parsed.value.destination === 'launch') {
+      const launch = db.launches.find(
+        (item) =>
+          item.id === parsed.value.launchId &&
+          item.workspaceId === settings.workspaceId
+      );
+      if (!launch) return false;
+    }
+    if (
+      parsed.value.destination === 'whatsapp' &&
+      !numberForAccount(db, settings.workspaceId, settings.id)
+    ) {
+      return false;
+    }
     db.automations.push({
       id,
       operatorId: operator.id,
@@ -450,13 +601,30 @@ export async function createAutomation(formData: FormData) {
       updatedAt: now,
       ...parsed.value,
     });
+    return true;
   });
+  if (!saved) {
+    redirect(
+      withQuery(
+        '/automacoes/nova',
+        'erro',
+        parsed.value.destination === 'whatsapp'
+          ? 'Cadastre o WhatsApp desta conta antes de usar esse destino'
+          : 'Lançamento não encontrado'
+      )
+    );
+  }
   revalidatePath('/');
   redirect('/automacoes');
 }
 
 export async function updateAutomation(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/automacoes',
+    'Leitura não altera automação'
+  );
   const id = clean(formData.get('id'), 80);
   const parsed = automationInput(formData);
   if (!parsed.value) {
@@ -469,16 +637,44 @@ export async function updateAutomation(formData: FormData) {
       (item) => item.id === id && item.accountId === settings.id
     );
     if (!row) return false;
+    if (parsed.value.destination === 'launch') {
+      const launch = db.launches.find(
+        (item) =>
+          item.id === parsed.value.launchId &&
+          item.workspaceId === settings.workspaceId
+      );
+      if (!launch) return false;
+    }
+    if (
+      parsed.value.destination === 'whatsapp' &&
+      !numberForAccount(db, settings.workspaceId, settings.id)
+    ) {
+      return 'whatsapp' as const;
+    }
     Object.assign(row, parsed.value, { updatedAt: new Date().toISOString() });
     return true;
   });
+  if (found === 'whatsapp') {
+    redirect(
+      withQuery(
+        `/automacoes/${id}/editar`,
+        'erro',
+        'Cadastre o WhatsApp desta conta antes de usar esse destino'
+      )
+    );
+  }
   if (!found) redirect('/automacoes');
   revalidatePath('/');
   redirect('/automacoes');
 }
 
 export async function toggleAutomation(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/automacoes',
+    'Leitura não altera automação'
+  );
   const id = clean(formData.get('id'), 80);
   const enabled = clean(formData.get('enabled'), 2) === '1';
   await getStore().transaction((db) => {
@@ -495,7 +691,12 @@ export async function toggleAutomation(formData: FormData) {
 }
 
 export async function deleteAutomation(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/automacoes',
+    'Leitura não altera automação'
+  );
   const id = clean(formData.get('id'), 80);
   await getStore().transaction((db) => {
     db.automations = db.automations.filter(
@@ -507,7 +708,12 @@ export async function deleteAutomation(formData: FormData) {
 }
 
 export async function simulateComment(formData: FormData) {
-  const { operator, settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/',
+    'Leitura não simula comentário'
+  );
   const text = clean(formData.get('text'), 500);
   const username =
     clean(formData.get('username'), 40).replace(/^@/, '') || 'maria';
@@ -551,7 +757,12 @@ export async function simulateComment(formData: FormData) {
 }
 
 export async function addQuestion(formData: FormData) {
-  const { operator, settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/perguntas',
+    'Leitura não altera pergunta'
+  );
   const prompt = clean(formData.get('prompt'), 240);
   if (prompt.length < 3) redirect('/perguntas?erro=Escreva+a+pergunta');
   await getStore().transaction((db) => {
@@ -572,7 +783,12 @@ export async function addQuestion(formData: FormData) {
 }
 
 export async function toggleQuestion(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/perguntas',
+    'Leitura não altera pergunta'
+  );
   const id = clean(formData.get('id'), 80);
   await getStore().transaction((db) => {
     const row = db.questions.find(
@@ -585,7 +801,12 @@ export async function toggleQuestion(formData: FormData) {
 }
 
 export async function deleteQuestion(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/perguntas',
+    'Leitura não altera pergunta'
+  );
   const id = clean(formData.get('id'), 80);
   await getStore().transaction((db) => {
     db.questions = db.questions.filter(
@@ -596,11 +817,27 @@ export async function deleteQuestion(formData: FormData) {
 }
 
 export async function createPost(formData: FormData) {
-  const { operator, settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/posts',
+    'Leitura não publica conteúdo'
+  );
   const caption = clean(formData.get('caption'), 2200);
-  const imageUrl = clean(formData.get('imageUrl'), 400);
-  const videoUrl = clean(formData.get('videoUrl'), 400);
-  const extraImages = clean(formData.get('imageUrls'), 2000);
+  let imageUrl = clean(formData.get('imageUrl'), 2000);
+  const videoUrl = clean(formData.get('videoUrl'), 2000);
+  const extraImages = clean(formData.get('imageUrls'), 20000);
+  const submittedWorkspace = clean(formData.get('workspaceId'), 80);
+  if (submittedWorkspace && submittedWorkspace !== workspace.id) {
+    redirect(withQuery('/posts', 'erro', 'O workspace mudou. Abra o formulário novamente.'));
+  }
+  if (!imageUrl && formData.get('mediaKind') === 'carousel') {
+    imageUrl =
+      extraImages
+        .split(/[\n,]+/)
+        .map((item) => item.trim())
+        .find(isHttpUrl) || '';
+  }
   const mediaKind = clean(formData.get('mediaKind'), 20) as MediaKind;
   const when = saoPauloInputToIso(clean(formData.get('scheduledAt'), 20));
   const kind =
@@ -633,80 +870,165 @@ export async function createPost(formData: FormData) {
   if (kind === 'carousel' && imageUrls.length < 2) {
     redirect('/posts?erro=O+carrossel+precisa+de+pelo+menos+2+imagens');
   }
-  await getStore().transaction((db) => {
-    db.posts.push({
-      id: crypto.randomUUID(),
-      operatorId: operator.id,
-      accountId: settings.id,
-      caption,
-      imageUrl: imageUrl || imageUrls[0] || '',
-      imageUrls: kind === 'carousel' ? imageUrls : imageUrl ? [imageUrl] : [],
-      videoUrl,
-      mediaKind: kind,
-      scheduledAt: when,
-      status: 'scheduled',
-      error: null,
-      publishedAt: null,
-      mediaId: null,
+  if (kind === 'carousel' && imageUrls.length > 10) {
+    redirect(withQuery('/posts', 'erro', 'O carrossel aceita até 10 imagens'));
+  }
+  const accountIds =
+    formData.get('multiple') === '1'
+      ? formData.getAll('accountIds').map(String)
+      : [settings.id];
+  let error = '';
+  let count = 0;
+  try {
+    count = await getStore().transaction((db) => {
+      if (!canReplyInbox(db, operator, workspace.id)) {
+        throw new Error('Leitura não publica conteúdo');
+      }
+      return schedulePosts(db, {
+        workspaceId: workspace.id,
+        operatorId: operator.id,
+        accountIds,
+        content: {
+          caption,
+          imageUrl: imageUrl || imageUrls[0] || '',
+          imageUrls: kind === 'carousel' ? imageUrls : imageUrl ? [imageUrl] : [],
+          videoUrl,
+          mediaKind: kind,
+          scheduledAt: when,
+        },
+      }).length;
     });
+  } catch (err) {
+    error = err instanceof Error ? err.message : 'Não foi possível agendar';
+  }
+  if (error) redirect(withQuery('/posts', 'erro', error));
+  revalidatePath('/posts');
+  redirect(
+    withQuery(
+      '/posts',
+      'aviso',
+      count === 1 ? 'Publicação agendada.' : `Publicação agendada para ${count} contas.`
+    )
+  );
+}
+
+async function publishWorkspacePosts(
+  workspaceId: string,
+  operatorId: string,
+  postIds?: string[]
+) {
+  const accounts = getStore().read((db) =>
+    db.settings.filter(
+      (item) => item.workspaceId === workspaceId && !item.archivedAt
+    )
+  );
+  for (const account of accounts) {
+    const now = new Date();
+    const hasDue = getStore().read((db) =>
+      db.posts.some(
+        (post) =>
+          post.accountId === account.id &&
+          post.status === 'scheduled' &&
+          (!postIds || postIds.includes(post.id)) &&
+          new Date(post.scheduledAt).getTime() <= now.getTime()
+      )
+    );
+    if (!hasDue) continue;
+    const token = accessTokenOf(account);
+    await publishDuePosts(
+      getStore(),
+      operatorId,
+      clientFor(account, token),
+      Boolean(token),
+      now,
+      account.id,
+      postIds
+    );
+  }
+}
+
+export async function publishPost(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/posts',
+    'Leitura não publica conteúdo'
+  );
+  const id = clean(formData.get('id'), 80);
+  const ready = await getStore().transaction((db) => {
+    const post = db.posts.find((item) => item.id === id);
+    const account = db.settings.find(
+      (item) =>
+        item.id === post?.accountId &&
+        item.workspaceId === workspace.id &&
+        !item.archivedAt
+    );
+    if (!post || !account || post.status === 'published') return false;
+    post.status = 'scheduled';
+    post.scheduledAt = new Date().toISOString();
+    post.error = null;
+    return true;
   });
+  if (ready) await publishWorkspacePosts(workspace.id, operator.id, [id]);
   revalidatePath('/posts');
   redirect('/posts');
 }
 
-export async function publishPost(formData: FormData) {
-  const { operator, settings } = await requirePanel();
-  const id = clean(formData.get('id'), 80);
-  await getStore().transaction((db) => {
-    const post = db.posts.find(
-      (item) => item.id === id && item.accountId === settings.id
-    );
-    if (!post || post.status === 'published') return;
-    post.status = 'scheduled';
-    post.scheduledAt = new Date().toISOString();
-    post.error = null;
-  });
-  const token = accessTokenOf(settings);
-  await publishDuePosts(
-    getStore(),
-    operator.id,
-    clientFor(settings, token),
-    Boolean(token),
-    new Date(),
-    settings.id
+export async function retryFailedPostsAction() {
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/posts',
+    'Leitura não publica conteúdo'
   );
+  const ids = await getStore().transaction((db) =>
+    retryFailedPosts(db, workspace.id, new Date().toISOString())
+  );
+  if (ids.length) await publishWorkspacePosts(workspace.id, operator.id, ids);
   revalidatePath('/posts');
   redirect('/posts');
 }
 
 export async function publishDue() {
-  const { operator, settings } = await requirePanel();
-  const token = accessTokenOf(settings);
-  await publishDuePosts(
-    getStore(),
-    operator.id,
-    clientFor(settings, token),
-    Boolean(token),
-    new Date(),
-    settings.id
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/posts',
+    'Leitura não publica conteúdo'
   );
+  await publishWorkspacePosts(workspace.id, operator.id);
   revalidatePath('/posts');
   redirect('/posts');
 }
 
 export async function deletePost(formData: FormData) {
-  const { settings } = await requirePanel();
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/posts',
+    'Leitura não publica conteúdo'
+  );
   const id = clean(formData.get('id'), 80);
   await getStore().transaction((db) => {
+    const accounts = new Set(
+      db.settings
+        .filter((item) => item.workspaceId === workspace.id)
+        .map((item) => item.id)
+    );
     db.posts = db.posts.filter(
-      (item) => !(item.id === id && item.accountId === settings.id)
+      (item) => !(item.id === id && accounts.has(item.accountId))
     );
   });
   revalidatePath('/posts');
 }
 
 export async function saveSettings(formData: FormData) {
-  const { operator, settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canConnectNumber(db, operator, workspace.id)),
+    '/configuracoes',
+    'Seu papel não conecta número nem credencial'
+  );
   const platform = clean(formData.get('platformName'), 80);
   const accountName = clean(formData.get('accountName'), 80);
   const igUsername = clean(formData.get('igUsername'), 40).replace(/^@/, '');
@@ -763,7 +1085,12 @@ export async function saveSettings(formData: FormData) {
 }
 
 export async function clearCredentials() {
-  const { settings } = await requirePanel();
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canConnectNumber(db, operator, workspace.id)),
+    '/configuracoes',
+    'Seu papel não conecta número nem credencial'
+  );
   await getStore().transaction((db) => {
     const row = db.settings.find((item) => item.id === settings.id);
     if (!row) return;
@@ -775,8 +1102,19 @@ export async function clearCredentials() {
   redirect('/configuracoes?aviso=credenciais_removidas');
 }
 
-export async function testConnection() {
-  const { settings } = await requirePanel();
+export async function testConnection(formData?: FormData) {
+  const panel = await requirePanel();
+  const { operator, workspace } = panel;
+  denyIf(
+    getStore().read((db) => canConnectNumber(db, operator, workspace.id)),
+    '/conta',
+    'Seu papel não conecta conta'
+  );
+  const requested = formData ? clean(formData.get('accountId'), 80) : '';
+  const settings = requested
+    ? panel.accounts.find((item) => item.id === requested)
+    : panel.settings;
+  if (!settings) return redirect('/conta?erro=Conta+não+encontrada');
   if (settings.sandbox) {
     redirect(
       '/conta?aviso=Modo+demonstração:+a+conta+é+local+e+não+chama+a+Meta'
@@ -803,7 +1141,13 @@ export async function testConnection() {
     if (!response.ok) {
       erro = (json.error?.message || 'A Meta recusou a consulta').slice(0, 180);
     } else {
-      aviso = `Conectado como @${json.username || settings.igUsername}`;
+      const time = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(new Date());
+      aviso = `Conexão verificada com @${json.username || settings.igUsername} às ${time}.`;
     }
   } catch (error) {
     erro = (error instanceof Error ? error.message : 'Falha de rede').slice(
@@ -813,4 +1157,305 @@ export async function testConnection() {
   }
   if (erro) redirect(withQuery('/conta', 'erro', erro));
   redirect(withQuery('/conta', 'aviso', aviso));
+}
+
+export async function createLaunchAction(formData: FormData) {
+  const { operator, settings, workspace } = await requirePanel();
+  const allowed = getStore().read((db) =>
+    canCreateLaunch(db, operator, workspace.id)
+  );
+  if (!allowed) {
+    redirect(withQuery('/lancamentos', 'erro', 'Seu papel não cria lançamento'));
+  }
+  const name = clean(formData.get('name'), 80);
+  const capacity = Number(clean(formData.get('capacity'), 8) || '100');
+  const margin = Number(clean(formData.get('margin'), 8) || '0');
+  if (name.length < 2) {
+    redirect(withQuery('/lancamentos', 'erro', 'Dê um nome ao lançamento'));
+  }
+  if (!Number.isFinite(capacity) || capacity < 1) {
+    redirect(withQuery('/lancamentos', 'erro', 'A capacidade precisa ser pelo menos 1'));
+  }
+  const id = await getStore().transaction((db) => {
+    const launch = createLaunch(db, {
+      workspaceId: workspace.id,
+      accountId: settings.id,
+      operatorId: operator.id,
+      name,
+      capacity,
+      margin: Number.isFinite(margin) ? margin : 0,
+      now: new Date().toISOString(),
+    });
+    return launch.id;
+  });
+  revalidatePath('/lancamentos');
+  revalidatePath('/workspaces');
+  redirect(`/lancamentos/${id}`);
+}
+
+export async function addLaunchGroupAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const allowed = getStore().read((db) =>
+    canCreateLaunch(db, operator, workspace.id)
+  );
+  if (!allowed) {
+    redirect(withQuery('/lancamentos', 'erro', 'Seu papel não cadastra grupo'));
+  }
+  const launchId = clean(formData.get('launchId'), 80);
+  const name = clean(formData.get('name'), 80);
+  const inviteUrl = clean(formData.get('inviteUrl'), 400);
+  if (!name) {
+    redirect(withQuery(`/lancamentos/${launchId}`, 'erro', 'Dê um nome ao grupo'));
+  }
+  if (!isHttpUrl(inviteUrl)) {
+    redirect(
+      withQuery(`/lancamentos/${launchId}`, 'erro', 'O convite precisa ser um link http')
+    );
+  }
+  const saved = await getStore().transaction((db) => {
+    const launch = db.launches.find(
+      (item) => item.id === launchId && item.workspaceId === workspace.id
+    );
+    if (!launch) return false;
+    addLaunchGroup(db, {
+      launchId,
+      name,
+      inviteUrl,
+      now: new Date().toISOString(),
+    });
+    return true;
+  });
+  if (!saved) redirect('/lancamentos');
+  revalidatePath(`/lancamentos/${launchId}`);
+  redirect(`/lancamentos/${launchId}?aviso=Grupo+cadastrado`);
+}
+
+export async function scheduleGroupPostAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const allowed = getStore().read((db) =>
+    canCreateLaunch(db, operator, workspace.id)
+  );
+  if (!allowed) {
+    redirect(withQuery('/grupos', 'erro', 'Seu papel não programa conteúdo'));
+  }
+  const launchId = clean(formData.get('launchId'), 80);
+  const body = clean(formData.get('body'), 2000);
+  const mediaKind = clean(formData.get('mediaKind'), 20) as GroupMediaKind;
+  const mediaUrl = clean(formData.get('mediaUrl'), 400);
+  const scheduled = saoPauloInputToIso(clean(formData.get('scheduledAt'), 40));
+  if (!body) redirect(withQuery('/grupos', 'erro', 'Escreva o conteúdo'));
+  if (
+    mediaKind !== 'text' &&
+    mediaKind !== 'image' &&
+    mediaKind !== 'audio' &&
+    mediaKind !== 'video' &&
+    mediaKind !== 'file'
+  ) {
+    redirect(withQuery('/grupos', 'erro', 'Tipo de conteúdo inválido'));
+  }
+  if (mediaKind !== 'text' && mediaUrl && !isHttpUrl(mediaUrl)) {
+    redirect(withQuery('/grupos', 'erro', 'A mídia precisa de URL http'));
+  }
+  if (!scheduled) {
+    redirect(withQuery('/grupos', 'erro', 'Informe o horário'));
+  }
+  const saved = await getStore().transaction((db) =>
+    Boolean(
+      scheduleGroupPost(db, {
+        workspaceId: workspace.id,
+        launchId,
+        operatorId: operator.id,
+        body,
+        mediaKind,
+        mediaUrl,
+        scheduledAt: scheduled,
+        now: new Date().toISOString(),
+      })
+    )
+  );
+  if (!saved) redirect(withQuery('/grupos', 'erro', 'Lançamento não encontrado'));
+  revalidatePath('/grupos');
+  redirect('/grupos?aviso=Conteúdo+programado');
+}
+
+export async function publishDueGroupPostsAction() {
+  const { operator, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canCreateLaunch(db, operator, workspace.id)),
+    '/grupos',
+    'Seu papel não envia conteúdo de grupo'
+  );
+  const { sendGroupPost } = await import('@/lib/wa/runtime');
+  await publishDueGroupPosts(
+    getStore(),
+    new Date(),
+    sendGroupPost,
+    workspace.id
+  );
+  revalidatePath('/grupos');
+  redirect('/grupos?aviso=Envios+vencidos+processados');
+}
+
+export async function simulateDirectAction(formData: FormData) {
+  const { operator, settings, workspace } = await requirePanel();
+  denyIf(
+    getStore().read((db) => canReplyInbox(db, operator, workspace.id)),
+    '/conversas',
+    'Leitura não simula conversa'
+  );
+  const username =
+    clean(formData.get('username'), 40).replace(/^@/, '') || 'maria';
+  const text = clean(formData.get('text'), 1000);
+  if (!text) redirect(withQuery('/conversas', 'erro', 'Escreva a mensagem'));
+  await receiveDirectMessage(getStore(), {
+    accountId: settings.id,
+    senderId: `sim_${username}`,
+    username,
+    text,
+    mid: `sim_${crypto.randomUUID()}`,
+    now: new Date(),
+  });
+  revalidatePath('/conversas');
+  redirect('/conversas?aviso=Mensagem+recebida');
+}
+
+export async function replyConversationAction(formData: FormData) {
+  const { operator, settings, workspace } = await requirePanel();
+  const canReply = getStore().read((db) =>
+    canReplyInbox(db, operator, workspace.id)
+  );
+  if (!canReply) {
+    redirect(withQuery('/conversas', 'erro', 'Leitura não responde conversa'));
+  }
+  const conversationId = clean(formData.get('conversationId'), 80);
+  const text = clean(formData.get('text'), 1000);
+  if (!text) {
+    redirect(withQuery(`/conversas/${conversationId}`, 'erro', 'Escreva a resposta'));
+  }
+  const allowed = getStore().read((db) =>
+    db.conversations.some(
+      (item) => item.id === conversationId && item.workspaceId === workspace.id
+    )
+  );
+  if (!allowed) redirect('/conversas');
+  const token = accessTokenOf(settings);
+  const result = await replyToConversation(getStore(), {
+    conversationId,
+    operatorId: operator.id,
+    text,
+    now: new Date(),
+    client: clientFor(settings, token),
+  });
+  if (!result.ok) {
+    redirect(
+      withQuery(
+        `/conversas/${conversationId}`,
+        'erro',
+        result.error === 'janela'
+          ? 'A janela de 24 horas fechou'
+          : 'Não foi possível responder'
+      )
+    );
+  }
+  revalidatePath(`/conversas/${conversationId}`);
+  redirect(`/conversas/${conversationId}?aviso=Resposta+enviada`);
+}
+
+export async function assignConversationAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const canReply = getStore().read((db) =>
+    canReplyInbox(db, operator, workspace.id)
+  );
+  if (!canReply) {
+    redirect(withQuery('/conversas', 'erro', 'Leitura não atribui conversa'));
+  }
+  const conversationId = clean(formData.get('conversationId'), 80);
+  await getStore().transaction((db) => {
+    const conversation = db.conversations.find(
+      (item) => item.id === conversationId && item.workspaceId === workspace.id
+    );
+    if (conversation) assignConversation(db, conversation.id, operator.id);
+  });
+  revalidatePath(`/conversas/${conversationId}`);
+  redirect(`/conversas/${conversationId}`);
+}
+
+export async function noteConversationAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const canReply = getStore().read((db) =>
+    canReplyInbox(db, operator, workspace.id)
+  );
+  if (!canReply) {
+    redirect(withQuery('/conversas', 'erro', 'Leitura não deixa nota'));
+  }
+  const conversationId = clean(formData.get('conversationId'), 80);
+  const body = clean(formData.get('body'), 1000);
+  if (!body) {
+    redirect(withQuery(`/conversas/${conversationId}`, 'erro', 'Escreva a nota'));
+  }
+  await getStore().transaction((db) => {
+    const conversation = db.conversations.find(
+      (item) => item.id === conversationId && item.workspaceId === workspace.id
+    );
+    if (!conversation) return;
+    addConversationNote(db, {
+      conversationId,
+      operatorId: operator.id,
+      body,
+      now: new Date().toISOString(),
+    });
+  });
+  revalidatePath(`/conversas/${conversationId}`);
+  redirect(`/conversas/${conversationId}`);
+}
+
+export async function labelConversationAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const canReply = getStore().read((db) =>
+    canReplyInbox(db, operator, workspace.id)
+  );
+  if (!canReply) {
+    redirect(withQuery('/conversas', 'erro', 'Leitura não etiqueta conversa'));
+  }
+  const conversationId = clean(formData.get('conversationId'), 80);
+  const label = clean(formData.get('label'), 40);
+  await getStore().transaction((db) => {
+    const conversation = db.conversations.find(
+      (item) => item.id === conversationId && item.workspaceId === workspace.id
+    );
+    if (conversation) labelConversation(db, conversation.id, label);
+  });
+  revalidatePath(`/conversas/${conversationId}`);
+  redirect(`/conversas/${conversationId}`);
+}
+
+export async function connectWhatsAppAction(formData: FormData) {
+  const { saveWhatsAppNumber } = await import('./whatsapp-actions');
+  formData.set('intent', 'pair');
+  await saveWhatsAppNumber(formData);
+}
+
+export async function disconnectWhatsAppAction(formData: FormData) {
+  const { disconnectWhatsAppNumber } = await import('./whatsapp-actions');
+  await disconnectWhatsAppNumber(formData);
+}
+
+export async function refreshOccupancyAction(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const back = clean(formData.get('voltar'), 120) || '/numero';
+  denyIf(
+    getStore().read((db) => canCreateLaunch(db, operator, workspace.id)),
+    back,
+    'Seu papel não atualiza a ocupação'
+  );
+  const accountId = clean(formData.get('accountId'), 80);
+  await refreshWorkspaceOccupancy(workspace.id, accountId || undefined);
+  revalidatePath('/numero');
+  revalidatePath('/lancamentos');
+  revalidatePath('/grupos');
+  const destination =
+    back === '/numero' && accountId
+      ? `/numero?${new URLSearchParams({ conta: accountId, aviso: 'Ocupação atualizada' })}`
+      : withQuery(back, 'aviso', 'Ocupação atualizada');
+  redirect(destination);
 }

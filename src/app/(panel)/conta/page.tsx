@@ -1,17 +1,27 @@
-import { Notice, PageHead } from '@/components/ig/shell';
-import { oauthConfigured } from '@/lib/ig/oauth';
-import { readOAuthPending } from '@/lib/ig/oauth-pending';
+import Link from 'next/link';
 
 import {
-  addInstagramAccount,
-  pickOAuthAccount,
-  switchAccount,
-  testConnection,
-} from '../../actions';
+  ImportAccounts,
+  PendingButton,
+  RemoveAccount,
+} from '@/components/ig/account-controls';
+import { Notice, PageHead } from '@/components/ig/shell';
+import { accountHasData, findInstagramAccount } from '@/lib/ig/accounts';
+import { oauthConfig, oauthConfigured } from '@/lib/ig/oauth';
+import { readOAuthPending } from '@/lib/ig/oauth-pending';
+import { getStore } from '@/lib/ig/store';
+import { canConnectNumber } from '@/lib/ig/workspace';
+
+import {
+  moveAccountAction,
+  refreshFacebookAccounts,
+  retryWebhookAction,
+} from '../../account-actions';
+import { switchAccount, testConnection } from '../../actions';
 import { accessTokenOf, requirePanel } from '../../server';
 
-const field =
-  'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915]';
+const secondary =
+  'rounded-full border border-[#D1D5DB] px-4 py-2 text-sm hover:border-[#111827]';
 
 export default async function ContaPage({
   searchParams,
@@ -19,165 +29,323 @@ export default async function ContaPage({
   searchParams: Promise<{ erro?: string; aviso?: string; pick?: string }>;
 }) {
   const query = await searchParams;
-  const { operator, settings, accounts } = await requirePanel();
-  const token = accessTokenOf(settings);
-  const ready = Boolean(token && settings.igUserId && settings.appSecretEnc);
+  const { operator, settings, accounts, workspace, workspaces } =
+    await requirePanel();
+
+  const view = getStore().read((db) => {
+    const canConnect = canConnectNumber(db, operator, workspace.id);
+    const targets = workspaces
+      .filter((item) => canConnectNumber(db, operator, item.id))
+      .map((item) => ({ id: item.id, name: item.name }));
+    const row = query.pick ? readOAuthPending(query.pick) : null;
+    const pending =
+      row &&
+      canConnect &&
+      row.operatorId === operator.id &&
+      (row.workspaceId
+        ? row.workspaceId === workspace.id
+        : row.accountId === settings.id)
+        ? row
+        : null;
+    const connection = (db.facebookConnections ?? []).find(
+      (item) =>
+        item.operatorId === operator.id &&
+        item.workspaceId === workspace.id &&
+        new Date(item.expiresAt).getTime() > Date.now()
+    );
+    return {
+      canConnect,
+      targets,
+      canRefresh: Boolean(connection),
+      pendingId: pending?.id ?? null,
+      options:
+        pending?.options.map((option) => {
+          const existing = findInstagramAccount(db, option.igUserId);
+          const accessible = existing
+            ? canConnectNumber(db, operator, existing.workspaceId)
+            : true;
+          return {
+            pageId: option.pageId,
+            username: option.igUsername || option.igUserId,
+            name: option.accountName || 'Página',
+            existingWorkspaceId:
+              existing && accessible ? existing.workspaceId : null,
+            existingWorkspaceName:
+              existing && accessible
+                ? db.workspaces.find((w) => w.id === existing.workspaceId)
+                    ?.name ?? null
+                : null,
+            blocked: !accessible,
+            connected: Boolean(existing && !existing.archivedAt),
+          };
+        }) ?? [],
+      details: accounts.map((account) => {
+        const number = (db.whatsappNumbers ?? []).find(
+          (item) =>
+            item.workspaceId === workspace.id && item.accountId === account.id
+        );
+        return {
+          id: account.id,
+          hasData: accountHasData(db, account.id),
+          whatsapp: number
+            ? {
+                ending: number.phone.slice(-4),
+                status: number.status,
+                hasSession: Boolean(number.sessionEnc),
+              }
+            : null,
+        };
+      }),
+    };
+  });
+
   const canOauth = oauthConfigured();
-  const pending =
-    query.pick &&
-    (() => {
-      const row = readOAuthPending(query.pick);
-      if (
-        !row ||
-        row.operatorId !== operator.id ||
-        row.accountId !== settings.id
-      ) {
-        return null;
-      }
-      return row;
-    })();
+  const instagramLogin = Boolean(oauthConfig('instagram'));
 
   return (
     <div className="space-y-6">
       <PageHead
-        title="Conta Instagram"
-        text="A conta ativa recebe os comentários. No modo demonstração ela é local. Fora dele, o teste consulta o id na Graph API."
+        title="Contas do Instagram"
+        text={`Contas do workspace ${workspace.name}. Escolha uma conta para ver suas automações e conversas.`}
       />
       <Notice erro={query.erro} aviso={query.aviso} />
-      {pending ? (
-        <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-          <h3 className="text-lg">Escolha o Instagram</h3>
-          <p className="mt-1 text-sm text-[#5e564c]">
-            {pending.options.length} conta(s) com Instagram profissional neste
-            login. Se faltarem, reconecte e na Meta marque{' '}
-            <strong>todas</strong> as Páginas (não só as 4). Páginas sem
-            Instagram profissional não aparecem.
-          </p>
-          <ul className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto pr-1">
-            {pending.options.map((option) => (
-              <li key={option.pageId}>
-                <form action={pickOAuthAccount}>
-                  <input type="hidden" name="pendingId" value={pending.id} />
-                  <input type="hidden" name="pageId" value={option.pageId} />
-                  <button className="flex w-full items-center justify-between rounded-xl border border-[#e4dccf] bg-white px-4 py-3 text-left text-sm hover:border-[#1c1915]">
-                    <span>
-                      <span className="font-medium">
-                        @{option.igUsername || option.igUserId}
-                      </span>
-                      <span className="mt-0.5 block text-[#6f675c]">
-                        {option.accountName || 'Página'} · id {option.pageId}
-                      </span>
-                    </span>
-                    <span className="underline-offset-2 hover:underline">
-                      Usar
-                    </span>
-                  </button>
-                </form>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {query.pick && !view.pendingId && !query.erro ? (
+        <Notice erro="Esta seleção expirou ou pertence a outro workspace. Conecte novamente." />
       ) : null}
-      <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-        <p className="text-sm text-[#6f675c]">Conectada como</p>
-        <p className="font-display mt-1 text-3xl">
-          @{settings.igUsername || 'sem usuário'}
-        </p>
-        <dl className="mt-4 space-y-2 text-sm">
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#6f675c]">Nome no painel</dt>
-            <dd>{settings.accountName || '—'}</dd>
+
+      {view.pendingId ? (
+        <ImportAccounts
+          key={view.pendingId}
+          pendingId={view.pendingId}
+          options={view.options}
+          workspaces={view.targets}
+          currentWorkspaceId={workspace.id}
+        />
+      ) : null}
+
+      <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-lg">Adicionar contas</h3>
+            <p className="mt-1 text-sm text-[#4B5563]">
+              Entre com o Facebook para escolher os perfis profissionais que você administra.
+            </p>
           </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#6f675c]">Id profissional</dt>
-            <dd className="truncate">{settings.igUserId || '—'}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#6f675c]">Modo</dt>
-            <dd>{settings.sandbox ? 'Demonstração' : 'API oficial'}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#6f675c]">Credenciais</dt>
-            <dd>{ready ? 'Token e segredo salvos' : 'Incompletas'}</dd>
-          </div>
-        </dl>
-        <div className="mt-5 flex flex-wrap gap-3">
-          {canOauth ? (
-            <>
+          {view.canConnect && canOauth ? (
+            <div className="flex flex-wrap gap-3">
               <a
                 href="/api/ig/oauth/start?host=facebook"
-                className="rounded-full bg-[#1c1915] px-5 py-2 text-sm text-[#f6f1e8]"
+                className="rounded-full bg-[#0F766E] px-5 py-2 text-sm text-white"
               >
-                Conectar com Facebook Login
+                Adicionar contas com Facebook
               </a>
-              <a
-                href="/api/ig/oauth/start?host=instagram"
-                className="rounded-full border border-[#1c1915] px-5 py-2 text-sm"
-              >
-                Conectar com Instagram Login
-              </a>
-            </>
+              {view.canRefresh ? (
+                <form action={refreshFacebookAccounts}>
+                  <PendingButton
+                    pendingText="Buscando contas…"
+                    className={secondary}
+                  >
+                    Atualizar lista de contas
+                  </PendingButton>
+                </form>
+              ) : null}
+              {instagramLogin ? (
+                <a href="/api/ig/oauth/start?host=instagram" className={secondary}>
+                  Conectar com Instagram Login
+                </a>
+              ) : null}
+            </div>
+          ) : view.canConnect ? (
+            <p className="text-sm text-[#4B5563]">
+              Configure META_APP_ID e META_APP_SECRET no servidor.
+            </p>
           ) : (
-            <p className="text-sm text-[#5e564c]">
-              Para conectar sem colar token, configure META_APP_ID e
-              META_APP_SECRET no servidor e a URL de retorno
-              /api/ig/oauth/callback no app da Meta.
+            <p className="text-sm text-[#4B5563]">
+              Somente o dono ou o gestor pode conectar contas.
             </p>
           )}
-          <form action={testConnection}>
-            <button className="rounded-full border border-[#1c1915] px-5 py-2 text-sm">
-              Testar conexão
-            </button>
-          </form>
         </div>
       </section>
 
-      {accounts.length > 1 ? (
-        <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-          <h3 className="text-lg">Trocar de conta</h3>
-          <ul className="mt-3 space-y-2">
-            {accounts.map((account) => (
-              <li
-                key={account.id}
-                className="flex items-center justify-between gap-3 text-sm"
-              >
-                <span>
-                  @{account.igUsername || 'sem usuário'}
-                  {account.id === settings.id ? ' · ativa' : ''}
-                </span>
-                {account.id !== settings.id ? (
+      <section className="space-y-3">
+        <h3 className="text-lg">Contas deste workspace</h3>
+        {accounts.map((account) => {
+          const detail = view.details.find((item) => item.id === account.id)!;
+          const active = account.id === settings.id;
+          const ready = Boolean(
+            accessTokenOf(account) && account.igUserId && account.appSecretEnc
+          );
+          const status = account.placeholder
+            ? 'Nenhuma conta conectada'
+            : account.sandbox
+              ? 'Demonstração'
+              : ready
+                ? 'Conectada'
+                : 'Reconexão necessária';
+          const label = account.igUsername
+            ? `@${account.igUsername}`
+            : account.accountName || 'Nova conta';
+          return (
+            <article
+              key={account.id}
+              className={`rounded-2xl border bg-white p-5 ${
+                active ? 'border-[#0F766E]' : 'border-[#E5E7EB]'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="break-words text-lg font-medium">{label}</h4>
+                  <p className="text-sm text-[#4B5563]">
+                    {account.accountName}
+                  </p>
+                </div>
+                <p className="text-sm">
+                  <span
+                    className={
+                      ready && !account.sandbox
+                        ? 'text-[#047857]'
+                        : 'text-[#4B5563]'
+                    }
+                  >
+                    {status}
+                  </span>
+                  {active ? ' · conta ativa' : ''}
+                </p>
+              </div>
+
+              {!account.placeholder ? (
+                <div className="mt-3 space-y-1 text-sm text-[#4B5563]">
+                  <p>
+                    WhatsApp:{' '}
+                    {detail.whatsapp
+                      ? `final ${detail.whatsapp.ending} · ${
+                          detail.whatsapp.status === 'connected'
+                            ? 'conectado'
+                            : detail.whatsapp.status === 'pairing'
+                              ? 'aguardando pareamento'
+                              : 'link direto disponível'
+                        }`
+                      : 'nenhum número cadastrado'}
+                    {' · '}
+                    <Link
+                      href={`/numero?conta=${encodeURIComponent(account.id)}`}
+                      className="text-[#0F766E] underline"
+                    >
+                      {detail.whatsapp ? 'Gerenciar' : 'Cadastrar número'}
+                    </Link>
+                  </p>
+                  {!account.sandbox && ready ? (
+                    <>
+                      <p>
+                        Comentários e mensagens:{' '}
+                        {account.webhookStatus === 'subscribed'
+                          ? 'recebimento ativado'
+                          : account.webhookStatus === 'failed'
+                            ? `falha ao ativar${account.webhookError ? ` (${account.webhookError})` : ''}`
+                            : 'recebimento ainda não verificado'}
+                      </p>
+                      {account.loginHost === 'facebook' &&
+                      !account.grantedScopes?.includes(
+                        'instagram_content_publish'
+                      ) ? (
+                        <p>
+                          Para publicar, reconecte pelo Facebook e autorize a publicação de conteúdo.
+                        </p>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                {!active ? (
                   <form action={switchAccount}>
                     <input type="hidden" name="accountId" value={account.id} />
-                    <button className="underline-offset-2 hover:underline">
-                      Usar esta
-                    </button>
+                    <PendingButton pendingText="Trocando…" className={secondary}>
+                      Usar esta conta
+                    </PendingButton>
                   </form>
                 ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-        <h3 className="text-lg">Nova conta Instagram</h3>
-        <p className="mt-1 text-sm text-[#5e564c]">
-          Abre outra conta neste operador, em modo demonstração. Depois você
-          cola as credenciais em Configurações.
-        </p>
-        <form action={addInstagramAccount} className="mt-4 space-y-3">
-          <label className="block text-sm">
-            Nome da conta
-            <input name="accountName" className={field} />
-          </label>
-          <label className="block text-sm">
-            Usuário do Instagram
-            <input name="igUsername" className={field} />
-          </label>
-          <button className="rounded-full bg-[#1c1915] px-5 py-2 text-sm text-[#f6f1e8]">
-            Adicionar conta
-          </button>
-        </form>
+                {view.canConnect && !account.placeholder ? (
+                  <>
+                    <form action={testConnection}>
+                      <input type="hidden" name="accountId" value={account.id} />
+                      <PendingButton
+                        pendingText="Testando…"
+                        className={secondary}
+                      >
+                        Testar conexão
+                      </PendingButton>
+                    </form>
+                    {!account.sandbox &&
+                    ready &&
+                    account.webhookStatus !== 'subscribed' ? (
+                      <form action={retryWebhookAction}>
+                        <input
+                          type="hidden"
+                          name="accountId"
+                          value={account.id}
+                        />
+                        <PendingButton
+                          pendingText="Ativando…"
+                          className={secondary}
+                        >
+                          Ativar recebimento
+                        </PendingButton>
+                      </form>
+                    ) : null}
+                    {view.targets.length > 1 && !detail.hasData ? (
+                      <form
+                        action={moveAccountAction}
+                        className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="hidden"
+                          name="accountId"
+                          value={account.id}
+                        />
+                        <select
+                          name="workspaceId"
+                          aria-label={`Mover ${label} para outro workspace`}
+                          required
+                          defaultValue=""
+                          className="max-w-full rounded-md border border-[#E5E7EB] bg-white px-2 py-2 text-sm"
+                        >
+                          <option value="" disabled>
+                            Mover para…
+                          </option>
+                          {view.targets
+                            .filter((item) => item.id !== workspace.id)
+                            .map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                        </select>
+                        <PendingButton
+                          pendingText="Movendo…"
+                          className={secondary}
+                        >
+                          Mover
+                        </PendingButton>
+                      </form>
+                    ) : null}
+                    <RemoveAccount
+                      accountId={account.id}
+                      username={label}
+                      hasData={detail.hasData}
+                    />
+                  </>
+                ) : null}
+              </div>
+              {view.canConnect && detail.hasData && view.targets.length > 1 ? (
+                <p className="mt-3 text-xs text-[#4B5563]">
+                  Esta conta tem dados vinculados, por isso permanece neste workspace.
+                </p>
+              ) : null}
+            </article>
+          );
+        })}
       </section>
     </div>
   );

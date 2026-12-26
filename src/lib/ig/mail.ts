@@ -12,6 +12,10 @@ export function mailConfigured(): boolean {
 
 export async function sendMail(message: MailMessage): Promise<void> {
   if (!mailConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[comentaai] e-mail não enviado: SMTP não configurado');
+      return;
+    }
     console.info(
       `[comentaai] mail skipped (SMTP unset)\nto=${message.to}\nsubject=${message.subject}\n${message.text}`
     );

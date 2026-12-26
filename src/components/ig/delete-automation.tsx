@@ -17,7 +17,7 @@ export function DeleteAutomation({ id }: { id: string }) {
       }}
     >
       <input type="hidden" name="id" value={id} />
-      <button className="text-sm text-[#8a3b2b] underline-offset-2 hover:underline">
+      <button className="text-sm text-[#B91C1C] underline-offset-2 hover:underline">
         Apagar
       </button>
     </form>

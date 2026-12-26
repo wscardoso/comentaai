@@ -10,7 +10,9 @@ export async function publishInstallation(
   },
   now = new Date()
 ): Promise<{ operatorId: string; accountId: string; published: number; failed: number }[]> {
-  const rows = store.read((db) => db.settings.slice());
+  const rows = store.read((db) =>
+    db.settings.filter((item) => !item.archivedAt)
+  );
   const results = [];
   for (const settings of rows) {
     const { client, hasCredentials } = resolve(settings);

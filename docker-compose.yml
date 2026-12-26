@@ -1,40 +1,106 @@
+name: comentaai
+
 services:
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: comentaai
-      POSTGRES_PASSWORD: comentaai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
       POSTGRES_DB: comentaai
-    ports:
-      - "5432:5432"
     volumes:
       - comentaai-pg:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U comentaai -d comentaai"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
+    restart: unless-stopped
 
   app:
     build: .
-    ports:
-      - "3000:3000"
+    env_file:
+      - .env.production
     environment:
-      DATABASE_URL: postgresql://comentaai:comentaai@db:5432/comentaai
+      NODE_ENV: production
+      APP_URL: ${APP_URL:?Defina APP_URL}
+      DATABASE_URL: postgresql://comentaai:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@db:5432/comentaai
       IG_DATA_DIR: /app/data/ig
-      IG_DATA_KEY: ${IG_DATA_KEY:-}
-      IG_SESSION_SECRET: ${IG_SESSION_SECRET:-}
-      CRON_SECRET: ${CRON_SECRET:-}
-      CRON_SELF_POLL: ${CRON_SELF_POLL:-1}
-      META_APP_ID: ${META_APP_ID:-}
-      META_APP_SECRET: ${META_APP_SECRET:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      MAIL_FROM: ${MAIL_FROM:-}
+      IG_DATA_KEY: ${IG_DATA_KEY:?Defina IG_DATA_KEY}
+      IG_SESSION_SECRET: ${IG_SESSION_SECRET:?Defina IG_SESSION_SECRET}
+      CRON_SECRET: ${CRON_SECRET:?Defina CRON_SECRET}
+      CRON_SELF_POLL: "0"
+    expose:
+      - "3000"
     volumes:
       - comentaai-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      COMENTAAI_DOMAIN: ${COMENTAAI_DOMAIN:-comentaai.digitallforcelabs.cloud}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - comentaai-caddy-data:/data
+      - comentaai-caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  cron:
+    image: node:22-bookworm-slim
+    command: ["node", "/opt/comentaai/cron.mjs"]
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?Defina CRON_SECRET}
+      CRON_BASE_URL: http://app:3000
+    volumes:
+      - ./deploy/cron.mjs:/opt/comentaai/cron.mjs:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backup:
+    build:
+      context: ./deploy
+      dockerfile: backup.Dockerfile
+    entrypoint: ["/bin/sh", "/opt/comentaai/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: comentaai
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
+      PGDATABASE: comentaai
+      BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      RCLONE_CONFIG: /etc/rclone/rclone.conf
+    volumes:
+      - ./deploy/backup.sh:/opt/comentaai/backup.sh:ro
+      - ./deploy/rclone:/etc/rclone:ro
+      - comentaai-data:/app/data:ro
+      - comentaai-backups:/backups
     depends_on:
       db:
         condition: service_healthy
@@ -43,3 +109,6 @@ services:
 volumes:
   comentaai-data:
   comentaai-pg:
+  comentaai-caddy-data:
+  comentaai-caddy-config:
+  comentaai-backups:

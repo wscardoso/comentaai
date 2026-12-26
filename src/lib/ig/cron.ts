@@ -12,3 +12,22 @@ export function cronAuthorized(
   if (received.length !== wanted.length) return false;
   return crypto.timingSafeEqual(received, wanted);
 }
+
+const CRON_KEY = '__comentaaiCronRunning';
+
+export async function runExclusiveCron<T>(
+  name: string,
+  task: () => Promise<T>
+): Promise<{ skipped: true } | { skipped: false; result: T }> {
+  const bag = globalThis as typeof globalThis & {
+    [CRON_KEY]?: Set<string>;
+  };
+  const running = (bag[CRON_KEY] ??= new Set<string>());
+  if (running.has(name)) return { skipped: true };
+  running.add(name);
+  try {
+    return { skipped: false, result: await task() };
+  } finally {
+    running.delete(name);
+  }
+}

@@ -1,0 +1,15 @@
+{$COMENTAAI_DOMAIN:comentaai.digitallforcelabs.cloud} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	request_body {
+		max_size 110MB
+	}
+
+	reverse_proxy app:3000
+}

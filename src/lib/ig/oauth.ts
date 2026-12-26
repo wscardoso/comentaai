@@ -25,12 +25,14 @@ const FACEBOOK_SCOPES = [
   'pages_read_engagement',
   'pages_manage_metadata',
   'business_management',
+  'instagram_content_publish',
 ].join(',');
 
 const INSTAGRAM_SCOPES = [
   'instagram_business_basic',
   'instagram_business_manage_comments',
   'instagram_business_manage_messages',
+  'instagram_business_content_publish',
 ].join(',');
 
 export function oauthConfigured(): boolean {
@@ -41,6 +43,12 @@ export function oauthConfig(
   loginHost: LoginHost = 'facebook',
   graphVersion = 'v23.0'
 ): OAuthConfig | null {
+  if (loginHost === 'instagram') {
+    const appId = process.env.INSTAGRAM_APP_ID || '';
+    const appSecret = process.env.INSTAGRAM_APP_SECRET || '';
+    if (!appId || !appSecret) return null;
+    return { appId, appSecret, loginHost, graphVersion };
+  }
   const appId = process.env.META_APP_ID || '';
   const appSecret = process.env.META_APP_SECRET || '';
   if (!appId || !appSecret) return null;
@@ -51,6 +59,7 @@ export function createOAuthState(payload: {
   operatorId: string;
   accountId: string;
   loginHost: LoginHost;
+  returnOrigin?: string;
 }): string {
   const body = Buffer.from(
     JSON.stringify({ ...payload, n: crypto.randomBytes(8).toString('hex') })
@@ -64,7 +73,12 @@ export function createOAuthState(payload: {
 
 export function readOAuthState(
   state: string | null
-): { operatorId: string; accountId: string; loginHost: LoginHost } | null {
+): {
+  operatorId: string;
+  accountId: string;
+  loginHost: LoginHost;
+  returnOrigin?: string;
+} | null {
   if (!state) return null;
   const [body, sig] = state.split('.');
   if (!body || !sig) return null;
@@ -82,12 +96,14 @@ export function readOAuthState(
       operatorId?: string;
       accountId?: string;
       loginHost?: LoginHost;
+      returnOrigin?: string;
     };
     if (!parsed.operatorId || !parsed.accountId) return null;
     return {
       operatorId: parsed.operatorId,
       accountId: parsed.accountId,
       loginHost: parsed.loginHost === 'instagram' ? 'instagram' : 'facebook',
+      ...(parsed.returnOrigin ? { returnOrigin: parsed.returnOrigin } : {}),
     };
   } catch {
     return null;
@@ -211,12 +227,26 @@ function accountsFromPages(rows: PageRow[]): ConnectedAccount[] {
   return options;
 }
 
-/** All Pages with an Instagram professional account for this Facebook login. */
+export type FacebookAuthorization = {
+  options: ConnectedAccount[];
+  userToken: string;
+  userTokenExpiresAt: string;
+  grantedScopes?: string[];
+};
+
 export async function listFacebookAccounts(
   config: OAuthConfig,
   code: string,
   redirectUri: string
 ): Promise<ConnectedAccount[]> {
+  return (await authorizeFacebook(config, code, redirectUri)).options;
+}
+
+export async function authorizeFacebook(
+  config: OAuthConfig,
+  code: string,
+  redirectUri: string
+): Promise<FacebookAuthorization> {
   const host = 'https://graph.facebook.com';
   const version = config.graphVersion.replace(/^\/*/, '');
   const shortUrl = new URL(`${host}/${version}/oauth/access_token`);
@@ -239,10 +269,57 @@ export async function listFacebookAccounts(
   longUrl.searchParams.set('fb_exchange_token', short.access_token);
   const longLived = (await (await fetch(longUrl)).json()) as {
     access_token?: string;
+    expires_in?: number;
     error?: { message?: string };
   };
   const userToken = longLived.access_token || short.access_token;
+  const lifetime =
+    longLived.access_token && longLived.expires_in
+      ? longLived.expires_in
+      : longLived.access_token
+        ? 50 * 24 * 60 * 60
+        : 60 * 60;
 
+  const grantedScopes = await facebookGrantedScopes(config, userToken);
+
+  return {
+    options: await facebookAccountsFromToken(config, userToken),
+    userToken,
+    userTokenExpiresAt: new Date(Date.now() + lifetime * 1000).toISOString(),
+    grantedScopes,
+  };
+}
+
+export async function facebookGrantedScopes(
+  config: OAuthConfig,
+  userToken: string
+): Promise<string[] | undefined> {
+  try {
+    const permissions = await graphGet(
+      'https://graph.facebook.com',
+      config.graphVersion.replace(/^\/*/, ''),
+      'me/permissions',
+      userToken,
+      {}
+    );
+    if (Array.isArray(permissions.data)) {
+      return (permissions.data as { permission?: string; status?: string }[])
+        .filter((item) => item.status === 'granted' && item.permission)
+        .map((item) => item.permission!);
+    }
+  } catch {
+    // The accounts can still be connected; publishing will report missing access.
+  }
+  return undefined;
+}
+
+/** All Pages with an Instagram professional account for this Facebook login. */
+export async function facebookAccountsFromToken(
+  config: OAuthConfig,
+  userToken: string
+): Promise<ConnectedAccount[]> {
+  const host = 'https://graph.facebook.com';
+  const version = config.graphVersion.replace(/^\/*/, '');
   const byPageId = new Map<string, ConnectedAccount>();
   const addRows = (rows: PageRow[]) => {
     for (const account of accountsFromPages(rows)) {
@@ -283,7 +360,11 @@ export async function listFacebookAccounts(
     // Older tokens without business_management still work via me/accounts.
   }
 
-  const options = [...byPageId.values()];
+  const unique = new Map<string, ConnectedAccount>();
+  for (const account of byPageId.values()) {
+    if (!unique.has(account.igUserId)) unique.set(account.igUserId, account);
+  }
+  const options = [...unique.values()];
   options.sort((a, b) =>
     (a.igUsername || a.accountName).localeCompare(
       b.igUsername || b.accountName,

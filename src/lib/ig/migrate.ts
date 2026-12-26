@@ -7,13 +7,20 @@ import type {
   DmFormat,
   FollowGate,
   InboundMid,
+  Invite,
   MediaKind,
   OpeningQuestion,
   Operator,
   OperatorRole,
   ScheduledPost,
   Settings,
+  Workspace,
+  WorkspaceMember,
+  WorkspaceRole,
+  WorkspaceStatus,
 } from './types';
+
+import { backfillContacts } from './contact';
 
 function dmFormatOf(value: unknown): DmFormat {
   return value === 'button' ||
@@ -56,6 +63,24 @@ function roleOf(value: unknown, fallback: OperatorRole = 'member'): OperatorRole
   return value === 'admin' || value === 'member' ? value : fallback;
 }
 
+function workspaceRoleOf(
+  value: unknown,
+  fallback: WorkspaceRole = 'agent'
+): WorkspaceRole {
+  return value === 'owner' ||
+    value === 'manager' ||
+    value === 'agent' ||
+    value === 'viewer'
+    ? value
+    : fallback;
+}
+
+function workspaceStatusOf(value: unknown): WorkspaceStatus {
+  return value === 'paused' || value === 'setup' || value === 'active'
+    ? value
+    : 'active';
+}
+
 function installationName(raw: Record<string, unknown>): string {
   const named = asString(raw.platformName).trim();
   if (named.length >= 2) return named.slice(0, 80);
@@ -86,6 +111,7 @@ function migrateSettings(raw: unknown, index: number): Settings {
   return {
     id: asString(row.id) || operatorId || `acc_${index}`,
     operatorId,
+    workspaceId: asString(row.workspaceId),
     sandbox: asBool(row.sandbox, true),
     panelTitle: asString(row.panelTitle) || DEFAULT_PLATFORM_NAME,
     accountName: asString(row.accountName),
@@ -103,6 +129,23 @@ function migrateSettings(raw: unknown, index: number): Settings {
     baselineReached: asNumber(row.baselineReached),
     createdAt: asString(row.createdAt) || new Date(0).toISOString(),
     updatedAt: asString(row.updatedAt) || new Date(0).toISOString(),
+    ...(row.placeholder === true ? { placeholder: true } : {}),
+    ...(typeof row.archivedAt === 'string' && row.archivedAt
+      ? { archivedAt: row.archivedAt }
+      : {}),
+    ...(Array.isArray(row.grantedScopes)
+      ? {
+          grantedScopes: row.grantedScopes.filter(
+            (item): item is string => typeof item === 'string'
+          ),
+        }
+      : {}),
+    ...(row.webhookStatus === 'subscribed' || row.webhookStatus === 'failed'
+      ? { webhookStatus: row.webhookStatus }
+      : {}),
+    ...(typeof row.webhookError === 'string'
+      ? { webhookError: row.webhookError }
+      : {}),
   };
 }
 
@@ -137,6 +180,12 @@ function migrateAutomation(raw: unknown): Automation {
     disparos: asNumber(row.disparos),
     dmsSent: asNumber(row.dmsSent),
     clicks: asNumber(row.clicks),
+    destination:
+      row.destination === 'launch' || row.destination === 'whatsapp'
+        ? row.destination
+        : 'instagram',
+    whatsappMessage: asString(row.whatsappMessage),
+    launchId: typeof row.launchId === 'string' ? row.launchId : null,
     createdAt: asString(row.createdAt) || new Date(0).toISOString(),
     updatedAt: asString(row.updatedAt) || new Date(0).toISOString(),
   };
@@ -285,6 +334,48 @@ function migrateAgentThread(raw: unknown): AgentThread {
   };
 }
 
+function migrateWorkspace(raw: unknown, index: number): Workspace {
+  const row = asRecord(raw) ?? {};
+  return {
+    id: asString(row.id) || `ws_${index}`,
+    name: asString(row.name) || 'Workspace',
+    status: workspaceStatusOf(row.status),
+    ownerId: asString(row.ownerId),
+    createdAt: asString(row.createdAt) || new Date(0).toISOString(),
+    updatedAt: asString(row.updatedAt) || new Date(0).toISOString(),
+  };
+}
+
+function migrateMember(raw: unknown): WorkspaceMember {
+  const row = asRecord(raw) ?? {};
+  return {
+    workspaceId: asString(row.workspaceId),
+    operatorId: asString(row.operatorId),
+    role: workspaceRoleOf(row.role, 'agent'),
+    createdAt: asString(row.createdAt) || new Date(0).toISOString(),
+  };
+}
+
+function migrateInvite(raw: unknown): Invite {
+  const row = asRecord(raw) ?? {};
+  const legacyRole = roleOf(row.role, 'member');
+  return {
+    id: asString(row.id),
+    email: asString(row.email).toLowerCase(),
+    role: legacyRole,
+    workspaceId: asString(row.workspaceId),
+    workspaceRole: workspaceRoleOf(
+      row.workspaceRole,
+      legacyRole === 'admin' ? 'manager' : 'agent'
+    ),
+    tokenHash: asString(row.tokenHash),
+    invitedBy: asString(row.invitedBy),
+    expiresAt: asString(row.expiresAt) || new Date(0).toISOString(),
+    acceptedAt: typeof row.acceptedAt === 'string' ? row.acceptedAt : null,
+    createdAt: asString(row.createdAt) || new Date(0).toISOString(),
+  };
+}
+
 function migrateInbound(raw: unknown): InboundMid {
   const row = asRecord(raw) ?? {};
   const operatorId = asString(row.operatorId);
@@ -304,13 +395,71 @@ export function migrateDatabase(raw: unknown): Database {
   if (operators.length > 0 && !operators.some((item) => item.role === 'admin')) {
     operators[0].role = 'admin';
   }
-  return {
+  const settings = (Array.isArray(root.settings) ? root.settings : []).map(
+    migrateSettings
+  );
+  const workspaces = (
+    Array.isArray(root.workspaces) ? root.workspaces : []
+  ).map(migrateWorkspace);
+  const members = (Array.isArray(root.members) ? root.members : []).map(
+    migrateMember
+  );
+  const invites = (Array.isArray(root.invites) ? root.invites : []).map(
+    migrateInvite
+  );
+
+  for (const operator of operators) {
+    const owned = workspaces.find((item) => item.ownerId === operator.id);
+    const membership = members.find((item) => item.operatorId === operator.id);
+    if (owned || membership) continue;
+    const account = settings.find((item) => item.operatorId === operator.id);
+    const workspace: Workspace = {
+      id: `ws_${operator.id}`,
+      name: account?.accountName || operator.name || 'Workspace',
+      status: 'active',
+      ownerId: operator.id,
+      createdAt: operator.createdAt,
+      updatedAt: account?.updatedAt || operator.createdAt,
+    };
+    workspaces.push(workspace);
+    members.push({
+      workspaceId: workspace.id,
+      operatorId: operator.id,
+      role: 'owner',
+      createdAt: operator.createdAt,
+    });
+  }
+
+  for (const account of settings) {
+    if (account.workspaceId) continue;
+    const owned = workspaces.find((item) => item.ownerId === account.operatorId);
+    const membership = members.find(
+      (item) => item.operatorId === account.operatorId
+    );
+    account.workspaceId = owned?.id || membership?.workspaceId || '';
+  }
+
+  for (const invite of invites) {
+    if (invite.workspaceId) continue;
+    const inviterWorkspace =
+      workspaces.find((item) => item.ownerId === invite.invitedBy) ||
+      workspaces.find((item) =>
+        members.some(
+          (member) =>
+            member.operatorId === invite.invitedBy &&
+            member.workspaceId === item.id
+        )
+      );
+    invite.workspaceId = inviterWorkspace?.id || '';
+  }
+
+  const db: Database = {
     version: 1,
     platformName: installationName(root),
     operators,
-    settings: (Array.isArray(root.settings) ? root.settings : []).map(
-      migrateSettings
-    ),
+    workspaces,
+    members,
+    settings,
     automations: (Array.isArray(root.automations) ? root.automations : []).map(
       migrateAutomation
     ),
@@ -327,11 +476,59 @@ export function migrateDatabase(raw: unknown): Database {
     inboundMids: (Array.isArray(root.inboundMids) ? root.inboundMids : []).map(
       migrateInbound
     ),
-    invites: Array.isArray(root.invites)
-      ? (root.invites as Database['invites'])
-      : [],
+    invites,
     passwordResets: Array.isArray(root.passwordResets)
       ? (root.passwordResets as Database['passwordResets'])
       : [],
+    contacts: Array.isArray(root.contacts)
+      ? (root.contacts as Database['contacts']).map((item) => ({
+          ...item,
+          waJid: typeof item.waJid === 'string' ? item.waJid : null,
+        }))
+      : [],
+    contactEvents: Array.isArray(root.contactEvents)
+      ? (root.contactEvents as Database['contactEvents'])
+      : [],
+    launches: Array.isArray(root.launches)
+      ? (root.launches as Database['launches'])
+      : [],
+    launchGroups: Array.isArray(root.launchGroups)
+      ? (root.launchGroups as Database['launchGroups']).map((item) => ({
+          ...item,
+          waJid: typeof item.waJid === 'string' ? item.waJid : null,
+        }))
+      : [],
+    launchEntries: Array.isArray(root.launchEntries)
+      ? (root.launchEntries as Database['launchEntries'])
+      : [],
+    groupPosts: Array.isArray(root.groupPosts)
+      ? (root.groupPosts as Database['groupPosts'])
+      : [],
+    groupSends: Array.isArray(root.groupSends)
+      ? (root.groupSends as Database['groupSends'])
+      : [],
+    conversations: Array.isArray(root.conversations)
+      ? (root.conversations as Database['conversations'])
+      : [],
+    messages: Array.isArray(root.messages)
+      ? (root.messages as Database['messages'])
+      : [],
+    notes: Array.isArray(root.notes)
+      ? (root.notes as Database['notes'])
+      : [],
+    whatsappNumbers: Array.isArray(root.whatsappNumbers)
+      ? (root.whatsappNumbers as Database['whatsappNumbers'])
+      : [],
+    groupMembers: Array.isArray(root.groupMembers)
+      ? (root.groupMembers as Database['groupMembers'])
+      : [],
+    ...(Array.isArray(root.facebookConnections)
+      ? {
+          facebookConnections:
+            root.facebookConnections as Database['facebookConnections'],
+        }
+      : {}),
   };
+  backfillContacts(db);
+  return db;
 }

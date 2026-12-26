@@ -14,20 +14,28 @@ export default async function AutomacoesPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <PageHead
           title="Automações"
           text="Cada linha escuta uma palavra-chave. Só uma automação dispara por comentário: a palavra mais específica que estiver ligada."
         />
-        <Link
-          href="/automacoes/nova"
-          className="mb-6 shrink-0 rounded-full bg-[#1c1915] px-4 py-2 text-sm text-[#f6f1e8]"
-        >
-          Nova
-        </Link>
+        <div className="mb-6 flex shrink-0 flex-wrap items-center gap-3">
+          <Link
+            href="/perguntas"
+            className="text-sm text-[#0F766E] underline-offset-2 hover:underline"
+          >
+            Perguntas de abertura
+          </Link>
+          <Link
+            href="/automacoes/nova"
+            className="rounded-full bg-[#0F766E] px-4 py-2 text-sm text-white"
+          >
+            Nova
+          </Link>
+        </div>
       </div>
       {automations.length === 0 ? (
-        <p className="text-sm text-[#5e564c]">Nenhuma automação ainda.</p>
+        <p className="text-sm text-[#4B5563]">Nenhuma automação ainda.</p>
       ) : (
         automations.map((automation) => (
           <AutomationRow key={automation.id} automation={automation} />

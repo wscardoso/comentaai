@@ -2,12 +2,10 @@ import { redirect } from 'next/navigation';
 
 import { Notice, PageHead } from '@/components/ig/shell';
 import { getStore } from '@/lib/ig/store';
+import { canManageTeam, workspaceRoleLabel } from '@/lib/ig/workspace';
 
 import { inviteMember } from '../../actions';
 import { formatSaoPaulo, requirePanel } from '../../server';
-
-const field =
-  'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915]';
 
 export default async function EquipePage({
   searchParams,
@@ -15,13 +13,24 @@ export default async function EquipePage({
   searchParams: Promise<{ erro?: string; aviso?: string }>;
 }) {
   const query = await searchParams;
-  const { operator } = await requirePanel();
-  if (operator.role !== 'admin') redirect('/');
+  const { operator, workspace } = await requirePanel();
+  const allowed = getStore().read((db) =>
+    canManageTeam(db, operator, workspace.id)
+  );
+  if (!allowed) redirect('/');
 
   const snapshot = getStore().read((db) => ({
-    members: db.operators.slice().sort((a, b) => a.name.localeCompare(b.name)),
+    members: db.members
+      .filter((item) => item.workspaceId === workspace.id)
+      .map((item) => ({
+        ...item,
+        operator: db.operators.find((row) => row.id === item.operatorId),
+      }))
+      .sort((a, b) =>
+        (a.operator?.name || '').localeCompare(b.operator?.name || '')
+      ),
     invites: db.invites
-      .filter((item) => !item.acceptedAt)
+      .filter((item) => !item.acceptedAt && item.workspaceId === workspace.id)
       .slice()
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
   }));
@@ -30,44 +39,40 @@ export default async function EquipePage({
     <div className="space-y-6">
       <PageHead
         title="Equipe"
-        text="Só o administrador convida gente e define o papel. O convite chega por e-mail, ou aparece no log do servidor se o SMTP ainda não estiver configurado."
+        text="O convite coloca a pessoa neste workspace. Ela passa a ver a mesma conta Instagram, sem ganhar uma operação paralela."
       />
       <Notice erro={query.erro} aviso={query.aviso} />
 
-      <form
-        action={inviteMember}
-        className="max-w-xl space-y-3 rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5"
-      >
-        <h3 className="text-lg">Convidar</h3>
+      <form action={inviteMember} className="ui-card max-w-xl space-y-3">
+        <h3 className="text-lg font-medium">Convidar</h3>
         <label className="block text-sm">
           E-mail
-          <input name="email" type="email" required className={field} />
+          <input name="email" type="email" required className="ui-field" />
         </label>
         <label className="block text-sm">
           Papel
-          <select name="role" defaultValue="member" className={field}>
-            <option value="member">Membro</option>
-            <option value="admin">Administrador</option>
+          <select name="role" defaultValue="agent" className="ui-field">
+            <option value="manager">Gestor</option>
+            <option value="agent">Atendente</option>
+            <option value="viewer">Leitura</option>
           </select>
         </label>
-        <button className="rounded-full bg-[#1c1915] px-5 py-2 text-sm text-[#f6f1e8]">
-          Enviar convite
-        </button>
+        <button className="ui-btn">Enviar convite</button>
       </form>
 
-      <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-        <h3 className="text-lg">Quem já tem acesso</h3>
+      <section className="ui-card max-w-xl">
+        <h3 className="text-lg font-medium">Quem já tem acesso</h3>
         <ul className="mt-3 space-y-2 text-sm">
           {snapshot.members.map((member) => (
             <li
-              key={member.id}
+              key={`${member.workspaceId}-${member.operatorId}`}
               className="flex items-center justify-between gap-3"
             >
               <span>
-                {member.name} · {member.email}
+                {member.operator?.name} · {member.operator?.email}
               </span>
-              <span className="text-[#6f675c]">
-                {member.role === 'admin' ? 'Administrador' : 'Membro'}
+              <span className="text-[#4B5563]">
+                {workspaceRoleLabel(member.role)}
               </span>
             </li>
           ))}
@@ -75,8 +80,8 @@ export default async function EquipePage({
       </section>
 
       {snapshot.invites.length ? (
-        <section className="max-w-xl rounded-2xl border border-[#e4dccf] bg-[#fffdf8] p-5">
-          <h3 className="text-lg">Convites abertos</h3>
+        <section className="ui-card max-w-xl">
+          <h3 className="text-lg font-medium">Convites abertos</h3>
           <ul className="mt-3 space-y-2 text-sm">
             {snapshot.invites.map((invite) => (
               <li
@@ -84,10 +89,9 @@ export default async function EquipePage({
                 className="flex items-center justify-between gap-3"
               >
                 <span>
-                  {invite.email} ·{' '}
-                  {invite.role === 'admin' ? 'Administrador' : 'Membro'}
+                  {invite.email} · {workspaceRoleLabel(invite.workspaceRole)}
                 </span>
-                <span className="text-[#6f675c]">
+                <span className="text-[#4B5563]">
                   até {formatSaoPaulo(invite.expiresAt)}
                 </span>
               </li>

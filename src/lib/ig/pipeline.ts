@@ -1,6 +1,16 @@
 import crypto from 'node:crypto';
 
+import {
+  rememberClick,
+  rememberCommentEvent,
+  rememberContact,
+} from './contact';
 import { buildDmMessage, describeOutbound, dmFormatOf } from './dm';
+import { recordInboundDirect } from './inbox';
+import {
+  clickDestination,
+  destinationForAutomation,
+} from './launch';
 import { normalizeText, selectAutomation } from './match';
 import type { IgStore } from './store';
 import {
@@ -44,13 +54,13 @@ function settingsOf(
   accountId?: string
 ): Settings | null {
   if (accountId) {
-    return (
-      db.settings.find(
-        (item) => item.id === accountId && item.operatorId === operatorId
-      ) ?? null
-    );
+    return db.settings.find((item) => item.id === accountId) ?? null;
   }
-  return db.settings.find((item) => item.operatorId === operatorId) ?? null;
+  return (
+    db.settings.find((item) => item.operatorId === operatorId) ??
+    db.settings[0] ??
+    null
+  );
 }
 
 function questionsOf(db: Database, accountId: string): string {
@@ -123,6 +133,7 @@ function reserve(
     ...partial,
   };
   db.events.push(event);
+  rememberCommentEvent(db, event);
   return event;
 }
 
@@ -277,6 +288,10 @@ export async function processComment(
 
     const tracking = code();
     const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${tracking}`;
+    const outboundLink =
+      automation.destination === 'launch'
+        ? destinationForAutomation(db, automation, input.origin)
+        : trackedUrl;
     const username = input.comment.username;
 
     let follower: FollowerStatus = 'yes';
@@ -317,18 +332,18 @@ export async function processComment(
       input.accountId,
       automation.dmTemplate,
       username,
-      trackedUrl
+      outboundLink
     );
     const outbound: OutboundMessage = gated
       ? { text: gateCopy(username) }
       : agentQuestion
         ? { text: agentQuestion }
-        : richLinkMessage(automation, linkText, trackedUrl);
+        : richLinkMessage(automation, linkText, outboundLink);
     const dmBody = describeOutbound(outbound);
     const publicBody = renderTemplate(automation.publicReplyTemplate, {
       nome: username ? `@${username}` : '',
       usuario: username,
-      link: trackedUrl,
+      link: outboundLink,
       perguntas: questionsOf(db, input.accountId),
     }).trim();
 
@@ -389,7 +404,7 @@ export async function processComment(
         commentId: input.comment.commentId,
         automationId: automation.id,
         trackingCode: tracking,
-        destinationUrl: automation.linkUrl,
+        destinationUrl: clickDestination(db, automation),
         username,
         nudgeSent: false,
         resolvedAt: null,
@@ -450,6 +465,14 @@ export async function processDirectReply(
     const settings = settingsOf(db, input.operatorId, input.accountId);
     if (!settings) return { handled: false, duplicate: false };
     const nowIso = input.now.toISOString();
+    recordInboundDirect(db, {
+      accountId: input.accountId,
+      senderId: input.senderId,
+      username: '',
+      text: input.text,
+      mid: input.mid,
+      now: nowIso,
+    });
 
     const thread = [...db.agentThreads]
       .reverse()
@@ -472,6 +495,20 @@ export async function processDirectReply(
           answer: input.text.trim(),
         });
       }
+      const account = db.settings.find((item) => item.id === input.accountId);
+      if (account?.workspaceId) {
+        rememberContact(db, {
+          workspaceId: account.workspaceId,
+          accountId: input.accountId,
+          igsid: input.senderId,
+          username: thread.username,
+          kind: 'agent',
+          eventId: thread.id,
+          automationId: thread.automationId,
+          text: input.text.trim(),
+          now: nowIso,
+        });
+      }
       thread.questionIndex += 1;
       thread.updatedAt = nowIso;
       if (thread.questionIndex < questions.length) {
@@ -486,14 +523,18 @@ export async function processDirectReply(
         return { handled: true, duplicate: false };
       }
       const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${thread.trackingCode}`;
+      const outboundLink =
+        automation.destination === 'launch'
+          ? destinationForAutomation(db, automation, input.origin)
+          : trackedUrl;
       const linkText = linkCopy(
         db,
         input.accountId,
         automation.dmTemplate,
         thread.username,
-        trackedUrl
+        outboundLink
       );
-      const outbound = richLinkMessage(automation, linkText, trackedUrl);
+      const outbound = richLinkMessage(automation, linkText, outboundLink);
       await input.client.sendTextMessage(
         settings.igUserId,
         input.senderId,
@@ -560,17 +601,21 @@ export async function processDirectReply(
         });
       } else {
         const trackedUrl = `${input.origin.replace(/\/$/, '')}/api/ig/c/${gate.trackingCode}`;
+        const outboundLink =
+          automation.destination === 'launch'
+            ? destinationForAutomation(db, automation, input.origin)
+            : trackedUrl;
         const body = linkCopy(
           db,
           input.accountId,
           automation.dmTemplate,
           gate.username,
-          trackedUrl
+          outboundLink
         );
         await input.client.sendTextMessage(
           settings.igUserId,
           input.senderId,
-          richLinkMessage(automation, body, trackedUrl)
+          richLinkMessage(automation, body, outboundLink)
         );
       }
       automation.dmsSent += 1;
@@ -603,14 +648,13 @@ export async function recordClick(
     const event = db.events.find((item) => item.trackingCode === codeValue);
     const gate = db.gates.find((item) => item.trackingCode === codeValue);
     const automationId = event?.automationId ?? gate?.automationId;
-    const destination =
-      gate?.destinationUrl ??
-      (automationId
-        ? db.automations.find((item) => item.id === automationId)?.linkUrl
-        : undefined);
-    if (!automationId || !destination) return null;
-    const automation = db.automations.find((item) => item.id === automationId);
-    if (!automation) return null;
+    const automation = automationId
+      ? db.automations.find((item) => item.id === automationId)
+      : undefined;
+    const destination = automation
+      ? clickDestination(db, automation, gate?.destinationUrl)
+      : undefined;
+    if (!automationId || !destination || !automation) return null;
     automation.clicks += 1;
     db.clicks.push({
       id: id(),
@@ -620,6 +664,17 @@ export async function recordClick(
       code: codeValue,
       createdAt: now.toISOString(),
     });
+    rememberClick(db, {
+      accountId: automation.accountId,
+      automationId,
+      code: codeValue,
+      now: now.toISOString(),
+    });
+    if (/^\/g\/[a-z0-9-]+$/.test(destination)) {
+      return {
+        destination: `${destination}?c=${encodeURIComponent(codeValue)}`,
+      };
+    }
     return { destination };
   });
 }
@@ -630,15 +685,17 @@ export async function publishDuePosts(
   client: IgMessagingClient,
   hasCredentials: boolean,
   now = new Date(),
-  accountId?: string
+  accountId?: string,
+  postIds?: string[]
 ): Promise<{ published: number; failed: number }> {
   return store.transaction(async (db) => {
     const settings = settingsOf(db, operatorId, accountId);
-    if (!settings) return { published: 0, failed: 0 };
+    if (!settings || settings.archivedAt) return { published: 0, failed: 0 };
     const scopeId = accountId ?? settings.id;
     const due = db.posts.filter(
       (post) =>
         post.accountId === scopeId &&
+        (!postIds || postIds.includes(post.id)) &&
         post.status === 'scheduled' &&
         new Date(post.scheduledAt).getTime() <= now.getTime()
     );

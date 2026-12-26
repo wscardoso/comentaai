@@ -12,7 +12,7 @@ type MediaItem = {
 };
 
 const field =
-  'mt-1 w-full rounded-xl border border-[#e4dccf] bg-white px-3 py-2 text-sm text-[#1c1915] outline-none focus:border-[#b85c38]';
+  'mt-1 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#0F766E]';
 
 export function PostIdField({
   defaultValue = '',
@@ -71,18 +71,18 @@ export function PostIdField({
         />
       </label>
       {canList ? (
-        <div className="rounded-xl border border-[#e4dccf] bg-[#fffdf8] p-3">
-          <p className="text-xs text-[#6f675c]">
+        <div className="rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] p-3">
+          <p className="text-xs text-[#4B5563]">
             Publicações da conta ligada. Escolha uma ou continue colando o id.
           </p>
           {status === 'loading' ? (
-            <p className="mt-2 text-sm text-[#5e564c]">Carregando…</p>
+            <p className="mt-2 text-sm text-[#4B5563]">Carregando…</p>
           ) : null}
           {status === 'error' ? (
-            <p className="mt-2 text-sm text-[#8a3b2b]">{error}</p>
+            <p className="mt-2 text-sm text-[#B91C1C]">{error}</p>
           ) : null}
           {status === 'ready' && media.length === 0 ? (
-            <p className="mt-2 text-sm text-[#5e564c]">
+            <p className="mt-2 text-sm text-[#4B5563]">
               Nenhuma publicação recente veio da Meta.
             </p>
           ) : null}
@@ -95,14 +95,14 @@ export function PostIdField({
                     onClick={() => setValue(item.id)}
                     className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${
                       value === item.id
-                        ? 'border-[#1c1915] bg-[#1c1915]/5'
-                        : 'border-[#e4dccf] hover:bg-white'
+                        ? 'border-[#111827] bg-[#111827]/5'
+                        : 'border-[#E5E7EB] hover:bg-white'
                     }`}
                   >
                     <span className="block font-medium">
                       {item.mediaType || 'Mídia'} · {item.id}
                     </span>
-                    <span className="mt-1 block truncate text-[#5e564c]">
+                    <span className="mt-1 block truncate text-[#4B5563]">
                       {item.caption || 'Sem legenda'}
                     </span>
                   </button>
