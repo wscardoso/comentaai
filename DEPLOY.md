@@ -11,7 +11,7 @@ O VPS já usa o Coolify (`https://coolify.digitallforcelabs.cloud`), que gerenci
 3. Defina o arquivo Compose como `/docker-compose.coolify.yml`.
 4. Preencha as variáveis de ambiente no Coolify. Use a chave atual de `data/ig/data.key` em `IG_DATA_KEY`.
 5. Associe `https://comentaai.digitallforcelabs.cloud` ao serviço `app`, na porta `3000`.
-6. Faça a migração dos dados antes de liberar o acesso público, para que ninguém crie o primeiro administrador em uma instalação vazia.
+6. Faça a migração dos dados antes de liberar o acesso público, para que ninguém crie o primeiro administrador em uma instalação vazia. No Coolify, `COMENTAAI_INITIAL_DATA` pode receber os dados iniciais compactados com gzip e cifrados com AES-256-GCM usando `IG_DATA_KEY`. O valor é codificado em base64url e contém, nesta ordem, o IV (12 bytes), a tag (16 bytes) e o conteúdo cifrado. O aplicativo importa esses dados antes de iniciar somente quando o banco está vazio e preserva os dados existentes nas inicializações seguintes. Após a migração, remova essa variável.
 7. Para backup externo, defina `BACKUP_RCLONE_REMOTE` e `BACKUP_RCLONE_CONFIG_BASE64`, com o conteúdo do `rclone.conf` codificado em Base64.
 
 As seções seguintes descrevem a instalação direta no servidor, com Caddy.

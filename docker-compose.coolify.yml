@@ -25,6 +25,8 @@ services:
       DATABASE_URL: postgresql://comentaai:${POSTGRES_PASSWORD:?}@db:5432/comentaai
       IG_DATA_DIR: /app/data/ig
       IG_DATA_KEY: ${IG_DATA_KEY:?}
+      COMENTAAI_INITIAL_DATA: ${COMENTAAI_INITIAL_DATA:-}
+      COMENTAAI_REQUIRE_INITIAL_DATA: "1"
       IG_SESSION_SECRET: ${IG_SESSION_SECRET:?}
       CRON_SECRET: ${CRON_SECRET:?}
       CRON_SELF_POLL: "0"
