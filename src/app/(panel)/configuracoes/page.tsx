@@ -2,12 +2,13 @@ import Link from 'next/link';
 
 import { Notice, PageHead } from '@/components/ig/shell';
 import { getStore } from '@/lib/ig/store';
-import { canConnectNumber } from '@/lib/ig/workspace';
+import { canConnectNumber, canManageTeam } from '@/lib/ig/workspace';
 
 import {
   addInstagramAccount,
   clearCredentials,
   saveSettings,
+  updateWorkspaceName,
 } from '../../actions';
 import { platformName, requestOrigin, requirePanel } from '../../server';
 
@@ -26,6 +27,9 @@ export default async function ConfiguracoesPage({
   const isAdmin = operator.role === 'admin';
   const canConnect = getStore().read((db) =>
     canConnectNumber(db, operator, workspace.id)
+  );
+  const canRename = getStore().read((db) =>
+    canManageTeam(db, operator, workspace.id)
   );
 
   return (
@@ -49,6 +53,29 @@ export default async function ConfiguracoesPage({
           Perguntas de abertura
         </Link>
       </p>
+      {canRename ? (
+        <form
+          action={updateWorkspaceName}
+          className="mb-8 max-w-2xl space-y-3"
+        >
+          <input type="hidden" name="workspaceId" value={workspace.id} />
+          <label className="block text-sm">
+            Nome do workspace
+            <input
+              key={`${workspace.id}:${workspace.name}`}
+              name="name"
+              required
+              minLength={2}
+              maxLength={80}
+              defaultValue={workspace.name}
+              className={field}
+            />
+          </label>
+          <button className="rounded-full border border-[#111827] px-5 py-2 text-sm">
+            Salvar nome do workspace
+          </button>
+        </form>
+      ) : null}
       {canConnect ? (
       <>
       <form action={saveSettings} className="max-w-2xl space-y-4">

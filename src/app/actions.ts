@@ -53,6 +53,7 @@ import {
   canCreateLaunch,
   canReplyInbox,
   createWorkspace,
+  renameWorkspace,
   defaultWorkspaceId,
   provisionOperator,
 } from '@/lib/ig/workspace';
@@ -432,6 +433,30 @@ export async function createClientWorkspace(formData: FormData) {
   });
   if (!created) redirect('/workspaces?erro=Dono+não+encontrado');
   redirect('/workspaces?aviso=Workspace+criado');
+}
+
+export async function updateWorkspaceName(formData: FormData) {
+  const { operator, workspace } = await requirePanel();
+  const workspaceId = clean(formData.get('workspaceId'), 80);
+  const name = String(formData.get('name') ?? '');
+  const fromList = formData.get('returnTo') === 'workspaces';
+  const path = fromList ? '/workspaces' : '/configuracoes';
+  if (!fromList && workspaceId !== workspace.id) {
+    redirect(withQuery(path, 'erro', 'O workspace ativo mudou. Tente novamente.'));
+  }
+  const error = await getStore().transaction((db) => {
+    const current = db.operators.find((item) => item.id === operator.id);
+    if (!current) return 'Usuário não encontrado';
+    return renameWorkspace(db, {
+      operator: current,
+      workspaceId,
+      name,
+      now: new Date().toISOString(),
+    });
+  });
+  if (error) redirect(withQuery(path, 'erro', error));
+  revalidatePath('/', 'layout');
+  redirect(withQuery(path, 'aviso', 'Nome do workspace atualizado'));
 }
 
 export async function addInstagramAccount(formData: FormData) {

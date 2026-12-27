@@ -233,6 +233,29 @@ export function createWorkspace(
   return workspace;
 }
 
+export function renameWorkspace(
+  db: Database,
+  input: {
+    operator: Operator;
+    workspaceId: string;
+    name: string;
+    now: string;
+  }
+): string | null {
+  const workspace = db.workspaces.find((item) => item.id === input.workspaceId);
+  if (!workspace) return 'Workspace não encontrado';
+  if (!canManageTeam(db, input.operator, workspace.id)) {
+    return 'Só o dono ou o gestor pode renomear este workspace';
+  }
+  const name = input.name.trim();
+  if (name.length < 2 || name.length > 80) {
+    return 'O nome do workspace deve ter entre 2 e 80 caracteres';
+  }
+  workspace.name = name;
+  workspace.updatedAt = input.now;
+  return null;
+}
+
 export function acceptWorkspaceInvite(
   db: Database,
   input: {

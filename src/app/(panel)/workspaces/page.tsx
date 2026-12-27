@@ -11,7 +11,11 @@ import {
   workspaceRows,
 } from '@/lib/ig/workspace';
 
-import { createClientWorkspace, openWorkspace } from '../../actions';
+import {
+  createClientWorkspace,
+  openWorkspace,
+  updateWorkspaceName,
+} from '../../actions';
 import { formatSaoPaulo, requirePanel } from '../../server';
 
 function rangeOf(period: string, from?: string, to?: string) {
@@ -178,7 +182,33 @@ export default async function WorkspacesPage({
           <tbody>
             {snapshot.rows.map((row) => (
               <tr key={row.id} className="border-t border-[#E5E7EB]">
-                <td className="px-4 py-3 font-medium">{row.name}</td>
+                <td className="px-4 py-3 font-medium">
+                  {row.name}
+                  <details className="mt-2 font-normal">
+                    <summary className="cursor-pointer text-sm text-[#0F766E]">
+                      Renomear
+                    </summary>
+                    <form
+                      action={updateWorkspaceName}
+                      className="mt-2 flex min-w-56 flex-col gap-2"
+                    >
+                      <input type="hidden" name="workspaceId" value={row.id} />
+                      <input type="hidden" name="returnTo" value="workspaces" />
+                      <label className="text-sm">
+                        Nome do workspace
+                        <input
+                          name="name"
+                          required
+                          minLength={2}
+                          maxLength={80}
+                          defaultValue={row.name}
+                          className="ui-field w-full"
+                        />
+                      </label>
+                      <button className="ui-btn">Salvar nome</button>
+                    </form>
+                  </details>
+                </td>
                 <td className="px-4 py-3">{row.ownerName}</td>
                 <td className="px-4 py-3">{statusLabel(row.status)}</td>
                 <td className="px-4 py-3">{instagramLabel(row.instagram)}</td>
