@@ -13,6 +13,7 @@ export type GraphConfig = {
   pageId: string;
   igUserId: string;
   fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export function graphHost(loginHost: LoginHost): string {
@@ -59,12 +60,18 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
       body: body ? JSON.stringify(body) : undefined,
     });
     const json = (await response.json().catch(() => ({}))) as {
-      error?: { message?: string; code?: number };
+      error?: { message?: string; code?: number; error_subcode?: number };
     } & Record<string, unknown>;
     if (!response.ok) {
       const message = json.error?.message || `Graph API ${response.status}`;
-      const error = new Error(message) as Error & { status?: number };
+      const error = new Error(message) as Error & {
+        status?: number;
+        code?: number;
+        subcode?: number;
+      };
       error.status = response.status;
+      error.code = json.error?.code;
+      error.subcode = json.error?.error_subcode;
       throw error;
     }
     return json;
@@ -72,6 +79,77 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
 
   function messageBody(message: string | OutboundMessage) {
     return asOutboundMessage(message);
+  }
+
+  const sleep =
+    config.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  async function waitForContainer(
+    containerId: unknown,
+    video = false
+  ): Promise<string> {
+    if (!containerId) {
+      throw new Error('O Instagram não retornou o identificador da mídia.');
+    }
+    const id = String(containerId);
+    const limit = video ? 120_000 : 30_000;
+    let waited = 0;
+    for (;;) {
+      const result = await request('GET', id, undefined, {
+        fields: 'status_code,status',
+      });
+      const status = String(result.status_code ?? '');
+      if (status === 'FINISHED') return id;
+      if (status === 'ERROR' || status === 'EXPIRED') {
+        throw new Error(
+          status === 'EXPIRED'
+            ? 'A mídia expirou no Instagram antes da publicação. Tente novamente.'
+            : 'O Instagram não conseguiu processar a mídia. Verifique o arquivo e tente novamente.'
+        );
+      }
+      if (status === 'PUBLISHED') {
+        throw new Error('Esta mídia já foi publicada no Instagram.');
+      }
+      if (waited >= limit) {
+        throw new Error(
+          'O Instagram excedeu o tempo para preparar a mídia. Tente novamente.'
+        );
+      }
+      const delay = Math.min(waited < 10_000 ? 1_000 : 5_000, limit - waited);
+      await sleep(delay);
+      waited += delay;
+    }
+  }
+
+  function mediaNotReady(error: unknown): boolean {
+    if (!(error instanceof Error)) return false;
+    const details = error as Error & { code?: number; subcode?: number };
+    return (
+      details.code === 9007 ||
+      details.subcode === 2207027 ||
+      /media id is not available/i.test(error.message)
+    );
+  }
+
+  async function publishContainer(
+    igUserId: string,
+    containerId: unknown,
+    video = false
+  ): Promise<{ mediaId: string }> {
+    const id = await waitForContainer(containerId, video);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const published = await request('POST', `${igUserId}/media_publish`, {
+          creation_id: id,
+        });
+        return { mediaId: String(published.id ?? '') };
+      } catch (error) {
+        if (attempt >= 3 || !mediaNotReady(error)) throw error;
+        await sleep(2_000 * (attempt + 1));
+        await waitForContainer(id, video);
+      }
+    }
   }
 
   return {
@@ -110,10 +188,7 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
         image_url: imageUrl,
         caption,
       });
-      const published = await request('POST', `${igUserId}/media_publish`, {
-        creation_id: created.id,
-      });
-      return { mediaId: String(published.id ?? '') };
+      return publishContainer(igUserId, created.id);
     },
     async publishCarousel(igUserId, imageUrls, caption) {
       const children: string[] = [];
@@ -122,17 +197,14 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
           image_url: imageUrl,
           is_carousel_item: true,
         });
-        children.push(String(child.id));
+        children.push(await waitForContainer(child.id));
       }
       const created = await request('POST', `${igUserId}/media`, {
         media_type: 'CAROUSEL',
         children: children.join(','),
         caption,
       });
-      const published = await request('POST', `${igUserId}/media_publish`, {
-        creation_id: created.id,
-      });
-      return { mediaId: String(published.id ?? '') };
+      return publishContainer(igUserId, created.id);
     },
     async publishReel(igUserId, videoUrl, caption) {
       const created = await request('POST', `${igUserId}/media`, {
@@ -140,20 +212,14 @@ export function createGraphClient(config: GraphConfig): IgMessagingClient {
         video_url: videoUrl,
         caption,
       });
-      const published = await request('POST', `${igUserId}/media_publish`, {
-        creation_id: created.id,
-      });
-      return { mediaId: String(published.id ?? '') };
+      return publishContainer(igUserId, created.id, true);
     },
     async publishStory(igUserId, input) {
       const body = input.videoUrl
         ? { media_type: 'STORIES', video_url: input.videoUrl }
         : { media_type: 'STORIES', image_url: input.imageUrl };
       const created = await request('POST', `${igUserId}/media`, body);
-      const published = await request('POST', `${igUserId}/media_publish`, {
-        creation_id: created.id,
-      });
-      return { mediaId: String(published.id ?? '') };
+      return publishContainer(igUserId, created.id, Boolean(input.videoUrl));
     },
   };
 }
