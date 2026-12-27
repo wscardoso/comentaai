@@ -30,6 +30,7 @@ import {
   verifyPassword,
 } from '@/lib/ig/secrets';
 import { getStore } from '@/lib/ig/store';
+import { canChangePlatformName } from '@/lib/ig/platform';
 import { signupAllowed } from '@/lib/ig/production';
 import { retryFailedPosts, schedulePosts } from '@/lib/ig/posts';
 import { isHttpUrl } from '@/lib/ig/templates';
@@ -1067,7 +1068,10 @@ export async function saveSettings(formData: FormData) {
   const accessToken = String(formData.get('accessToken') ?? '');
   const sandbox = formData.get('sandbox') === 'on';
 
-  if (platform.length < 2) {
+  const canRenamePlatform = getStore().read((db) =>
+    canChangePlatformName(db, operator.id)
+  );
+  if (canRenamePlatform && platform.length < 2) {
     redirect('/configuracoes?erro=Dê+um+nome+à+plataforma');
   }
   if (loginHost !== 'facebook' && loginHost !== 'instagram') {
@@ -1085,7 +1089,7 @@ export async function saveSettings(formData: FormData) {
   await getStore().transaction((db) => {
     const row = db.settings.find((item) => item.id === settings.id);
     if (!row) return;
-    if (operator.role === 'admin') {
+    if (canChangePlatformName(db, operator.id)) {
       db.platformName = platform;
       for (const item of db.settings) item.panelTitle = platform;
     }

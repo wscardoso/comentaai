@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Notice, PageHead } from '@/components/ig/shell';
 import { getStore } from '@/lib/ig/store';
 import { canConnectNumber, canManageTeam } from '@/lib/ig/workspace';
+import { canChangePlatformName } from '@/lib/ig/platform';
 
 import {
   addInstagramAccount,
@@ -24,7 +25,9 @@ export default async function ConfiguracoesPage({
   const { operator, settings, workspace } = await requirePanel();
   const name = platformName();
   const origin = await requestOrigin();
-  const isAdmin = operator.role === 'admin';
+  const canRenamePlatform = getStore().read((db) =>
+    canChangePlatformName(db, operator.id)
+  );
   const canConnect = getStore().read((db) =>
     canConnectNumber(db, operator, workspace.id)
   );
@@ -87,7 +90,7 @@ export default async function ConfiguracoesPage({
           />
           Modo demonstração (não chama a Meta)
         </label>
-        {isAdmin ? (
+        {canRenamePlatform ? (
           <>
             <label className="block text-sm">
               Nome da plataforma
@@ -102,12 +105,11 @@ export default async function ConfiguracoesPage({
             </label>
             <p className="text-xs leading-5 text-[#4B5563]">
               Este nome é da instalação. Ele aparece no login, na aba do
-              navegador e na barra do painel. Só o administrador altera.
+              navegador e na barra do painel. Somente o administrador geral
+              pode alterar.
             </p>
           </>
-        ) : (
-          <input type="hidden" name="platformName" value={name} />
-        )}
+        ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm">
             Nome da conta
