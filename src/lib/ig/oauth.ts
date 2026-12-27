@@ -339,22 +339,29 @@ export async function facebookAccountsFromToken(
       limit: '100',
     });
     const businessRows = await fetchPagedRows(businesses);
-    for (const business of businessRows) {
-      if (!business.id) continue;
-      for (const edge of ['owned_pages', 'client_pages'] as const) {
-        try {
-          const edgePage = await graphGet(
-            host,
-            version,
-            `${business.id}/${edge}`,
-            userToken,
-            { fields: PAGE_FIELDS, limit: '100' }
-          );
-          addRows(await fetchPagedRows(edgePage));
-        } catch {
-          // Business edges need business_management; skip if denied.
-        }
-      }
+    const requests = businessRows.flatMap((business) =>
+      business.id
+        ? (['owned_pages', 'client_pages'] as const).map(
+            (edge) => `${business.id}/${edge}`
+          )
+        : []
+    );
+    for (let i = 0; i < requests.length; i += 8) {
+      const batch = await Promise.all(
+        requests.slice(i, i + 8).map(async (request) => {
+          try {
+            const edgePage = await graphGet(host, version, request, userToken, {
+              fields: PAGE_FIELDS,
+              limit: '100',
+            });
+            return await fetchPagedRows(edgePage);
+          } catch {
+            // Business edges need business_management; skip if denied.
+            return [];
+          }
+        })
+      );
+      for (const rows of batch) addRows(rows);
     }
   } catch {
     // Older tokens without business_management still work via me/accounts.

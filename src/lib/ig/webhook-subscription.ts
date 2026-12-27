@@ -20,26 +20,40 @@ export async function subscribeAccountWebhook(
     const host = instagram
       ? 'https://graph.instagram.com'
       : 'https://graph.facebook.com';
-    const body = new URLSearchParams({
-      subscribed_fields: instagram
-        ? 'comments,live_comments,messages'
-        : 'messages,messaging_postbacks,feed',
-    });
-    const response = await fetch(
-      `${host}/${settings.graphVersion || 'v23.0'}/${target}/subscribed_apps`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body,
-        signal: AbortSignal.timeout(10_000),
-      }
-    );
-    const json = (await response.json()) as {
-      success?: boolean;
-      error?: { message?: string };
+    const subscribe = async (fields: string) => {
+      const response = await fetch(
+        `${host}/${settings.graphVersion || 'v23.0'}/${target}/subscribed_apps`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: new URLSearchParams({ subscribed_fields: fields }),
+          signal: AbortSignal.timeout(10_000),
+        }
+      );
+      const json = (await response.json()) as {
+        success?: boolean;
+        error?: { message?: string };
+      };
+      return { response, json, ok: response.ok && json.success !== false };
     };
-    if (!response.ok || json.success === false) {
-      throw new Error(json.error?.message || `Meta respondeu ${response.status}`);
+    let result = await subscribe(
+      instagram
+        ? 'comments,live_comments,messages'
+        : 'messages,messaging_postbacks,feed'
+    );
+    // Instagram events are selected in the Meta dashboard. Linking the Page
+    // through feed enables them without requiring Messenger permissions.
+    if (
+      !result.ok &&
+      !instagram &&
+      result.json.error?.message?.includes('pages_messaging')
+    ) {
+      result = await subscribe('feed');
+    }
+    if (!result.ok) {
+      throw new Error(
+        result.json.error?.message || `Meta respondeu ${result.response.status}`
+      );
     }
   } catch (err) {
     error =
